@@ -1,6 +1,6 @@
 import { html, icon, mark } from './ui.js';
 import { all, get, paid } from './store.js';
-import { monthOf, dayOf, addMonths, isDue, arrears, sum, minus, waNumber, safeUrl, fold } from './logic.js';
+import { monthOf, dayOf, addMonths, isDue, arrears, sum, minus, waNumber, toLatin, safeUrl, fold } from './logic.js';
 
 export const CUR = { EGP: 'ج.م', USD: '$', SAR: 'ر.س', AED: 'د.إ', EUR: '€' };
 export const CYCLE = { monthly: 'كل شهر', yearly: 'كل سنة', once: 'مرة واحدة' };
@@ -34,7 +34,7 @@ const got = rows => sum(rows.filter(x => x.p).map(({ p }) => [p.amount, p.cur]))
 
 const payBtn = (c, r, m, what) => {
   const on = !!paid(r.id, m);
-  return html`<button class="pay" data-act="pay" data-c="${c}" data-id="${r.id}" data-m="${m}" aria-pressed="${on}" aria-label="${what}: ${on ? 'اتدفع' : 'سجّل الدفع'}">${on ? html`${icon('check')}اتدفع` : 'سجّل الدفع'}</button>`;
+  return html`<button class="pay" data-act="pay" data-c="${c}" data-id="${r.id}" data-m="${m}" aria-pressed="${String(on)}" aria-label="${what}: ${on ? 'اتدفع' : 'سجّل الدفع'}">${on ? html`${icon('check')}اتدفع` : 'سجّل الدفع'}</button>`;
 };
 const months = () => html`<div class="months"><button class="ib" data-act="month" data-n="-1" aria-label="الشهر اللي فات">${icon('back')}</button><b>${monthName(ui.month)}</b>
   <button class="ib" data-act="month" data-n="1" aria-label="الشهر الجاي">${icon('next')}</button>
@@ -44,11 +44,11 @@ const add = (act, label, id = '') => html`<button class="btn txt" data-act="${ac
 const search = ph => html`<div class="search">${icon('search')}<input type="search" data-search value="${ui.q}" placeholder="${ph}" aria-label="${ph}"></div>`;
 const key = (...s) => fold(s.join(' '));
 const none = html`<p class="empty" data-none hidden>مفيش نتايج بالاسم ده.</p>`;
-const chips = (k, opts) => html`<div class="chips" role="group">${opts.map(([v, l]) => html`<button class="chip" data-act="filter" data-k="${k}" data-v="${v}" aria-pressed="${ui[k] === v}">${l}</button>`)}</div>`;
+const chips = (k, opts) => html`<div class="chips" role="group">${opts.map(([v, l]) => html`<button class="chip" data-act="filter" data-k="${k}" data-v="${v}" aria-pressed="${String(ui[k] === v)}">${l}</button>`)}</div>`;
 
 const reminder = (c, rows) => {
   const n = waNumber(c.phone);
-  if (!n) return '';
+  if (n.length < 7) return '';
   const lines = rows.map(({ r }) => `- ${r.item}: ${moneyText(r.amount, r.cur)}`).join('\n');
   const text = `أهلاً ${c.name}،\nتذكير باشتراك ${monthName(ui.month)}:\n${lines}\nشكراً ليك.`;
   return html`<a class="ib" href="https://wa.me/${n}?text=${encodeURIComponent(text)}" target="_blank" rel="noopener noreferrer" aria-label="تذكير ${c.name} على واتساب">${icon('chat')}</a>`;
@@ -72,10 +72,10 @@ const home = () => {
       : html`${chips('pay', [['all', `الكل ${rows.length}`], ['no', `لسه ${rows.length - nPaid}`], ['yes', `دفعوا ${nPaid}`]])}
     ${show.length ? html`<div class="two">${show.map(({ c, rows, vis }) => {
     const open = rows.filter(x => !x.p);
-    return html`<article class="card"><div class="ch"><a href="#/client/${c.id}">${c.name}</a>${open.length > 0 && html`<span class="acts">${reminder(c, open)}</span>`}</div>
+    return html`<article class="card" data-node="${c.id}"><div class="ch"><a href="#/client/${c.id}">${c.name}</a>${open.length > 0 && html`<span class="acts">${reminder(c, open)}</span>`}</div>
       ${vis.map(({ r, p }) => {
       const l = late(r).filter(m => m !== ui.month);
-      return html`<div class="row"><div class="grow"><p>${r.item}</p><p class="t3">${money(p?.amount ?? r.amount, p?.cur ?? r.cur)}${accName(r.accountId) && html` · ${accName(r.accountId)}`}</p>
+      return html`<div class="row" data-node="${r.id}"><div class="grow"><p>${r.item}</p><p class="t3">${money(p?.amount ?? r.amount, p?.cur ?? r.cur)}${accName(r.accountId) && html` · ${accName(r.accountId)}`}</p>
         ${l.length > 0 && html`<p class="t3 bad">متأخر ${monthsCount(l.length)}</p>`}</div>${payBtn('subs', r, ui.month, `${c.name}، ${r.item}`)}</div>`;
     })}</article>`;
   })}</div>` : html`<div class="card empty"><p>${ui.pay === 'no' ? 'كله دفع الشهر ده.' : 'لسه محدش دفع الشهر ده.'}</p></div>`}`}`;
@@ -89,14 +89,14 @@ const clients = () => {
     const s = all('subs').filter(x => x.clientId === c.id), n = s.reduce((a, x) => a + late(x).length, 0);
     const now = s.filter(x => isDue(x, monthOf(new Date())));
     const open = now.filter(x => !paid(x.id, monthOf(new Date()))).length;
-    return html`<a class="row" href="#/client/${c.id}" data-key="${key(c.name, c.phone, ...s.map(x => x.item))}"><div class="grow"><p class="name">${c.name}</p><p class="t3">${s.map(x => x.item).join('، ') || 'مفيش بنود'}</p></div>
+    return html`<a class="row" data-node="${c.id}" href="#/client/${c.id}" data-key="${key(c.name, c.phone, ...s.map(x => x.item))}"><div class="grow"><p class="name">${c.name}</p><p class="t3">${s.map(x => x.item).join('، ') || 'مفيش بنود'}</p></div>
     <p class="end t3 ${n ? 'bad' : ''}">${n ? `متأخر ${monthsCount(n)}` : !now.length ? '' : open ? 'لسه مدفعش' : 'دفع الشهر ده'}</p>${icon('next')}</a>`;
   })}</div>${none}`}`;
 };
 
 const siteRow = (s, withClient) => {
   const u = safeUrl(s.url), soon = s.renew && s.renew <= dayOf(new Date(Date.now() + 30 * 864e5));
-  return html`<div class="row" data-key="${key(s.name, s.url, get('clients', s.clientId)?.name, accName(s.accountId))}"><div class="grow"><p class="name">${s.name}</p>
+  return html`<div class="row" data-node="${s.id}" data-key="${key(s.name, s.url, get('clients', s.clientId)?.name, accName(s.accountId))}"><div class="grow"><p class="name">${s.name}</p>
     ${u && html`<a class="t3 ltr" style="display:block" href="${u}" target="_blank" rel="noopener noreferrer">${u.replace(/^https?:\/\/(www\.)?|\/$/g, '')}</a>`}
     <p class="t3">${[SITE[s.status], withClient && get('clients', s.clientId)?.name, accName(s.accountId)].filter(Boolean).join(' · ')}</p>
     ${s.renew && html`<p class="t3 ${soon ? 'bad' : ''}">التجديد ${dateName(s.renew)}</p>`}</div>
@@ -113,7 +113,7 @@ const sites = () => {
 
 const follow = f => {
   const c = get('clients', f.clientId), over = !f.done && f.date < dayOf(new Date());
-  return html`<div class="row"><button class="check" data-act="done" data-id="${f.id}" aria-pressed="${!!f.done}" aria-label="خلصت: ${f.text}"><span>${icon('check')}</span></button>
+  return html`<div class="row" data-node="${f.id}"><button class="check" data-act="done" data-id="${f.id}" aria-pressed="${String(!!f.done)}" aria-label="خلصت: ${f.text}"><span>${icon('check')}</span></button>
     <div class="grow"><p>${f.text}</p><p class="t3"><span class="${over ? 'bad' : ''}">${dateName(f.date)}</span>${c && html` · <a href="#/client/${c.id}">${c.name}</a>`}</p></div>
     <button class="ib" data-act="followup" data-id="${f.id}" aria-label="تعديل المتابعة">${icon('edit')}</button></div>`;
 };
@@ -133,16 +133,16 @@ const client = id => {
   const debt = sum(s.flatMap(x => late(x).map(() => [x.amount, x.cur])));
   const n = waNumber(c.phone);
   return html`<div class="head"><a class="ib" href="#/clients" aria-label="رجوع">${icon('back')}</a><h1>${c.name}</h1><button class="ib" data-act="client" data-id="${id}" aria-label="تعديل بيانات المشترك">${icon('edit')}</button></div>
-  ${c.phone && html`<div class="btns"><a class="btn" href="tel:${c.phone.replace(/[^\d+]/g, '')}">${icon('phone')}<span class="ltr">${c.phone}</span></a>${n && html`<a class="btn" href="https://wa.me/${n}" target="_blank" rel="noopener noreferrer">${icon('chat')}واتساب</a>`}</div>`}
+  ${c.phone && html`<div class="btns">${n.length > 6 ? html`<a class="btn" href="tel:${toLatin(c.phone).replace(/[^\d+]/g, '')}">${icon('phone')}<span class="ltr">${c.phone}</span></a>` : html`<button class="btn" data-act="copy" data-text="${c.phone}" data-said="اتنسخ">${icon('copy')}<span class="ltr">${c.phone}</span></button>`}${n.length > 6 && html`<a class="btn" href="https://wa.me/${n}" target="_blank" rel="noopener noreferrer">${icon('chat')}واتساب</a>`}</div>`}
   ${c.note && html`<p class="t2" style="margin-top:12px;white-space:pre-line">${c.note}</p>`}
   <section><div class="sh"><h2>البنود</h2>${add('sub', 'إضافة بند', id)}</div>
   ${Object.keys(debt).length > 0 && html`<p class="note bad">عليه من شهور فاتت ${total(debt)}</p>`}
-  ${s.length ? html`${s.map(x => html`<div class="card"><div class="row"><div class="grow"><p class="name">${x.item}</p><p class="t3">${money(x.amount, x.cur)} · ${CYCLE[x.cycle]}</p>
+  ${s.length ? html`${s.map(x => html`<div class="card" data-node="${x.id}"><div class="row"><div class="grow"><p class="name">${x.item}</p><p class="t3">${money(x.amount, x.cur)} · ${CYCLE[x.cycle]}</p>
       <p class="t3">${accName(x.accountId) ? `أكونت: ${accName(x.accountId)}` : 'من غير أكونت'}${x.end && ` · لحد ${monthName(x.end)}`}</p></div>
       ${isDue(x, now) && payBtn('subs', x, now, `${x.item} ${monthName(now)}`)}<button class="ib" style="margin-inline:-6px -12px" data-act="sub" data-id="${x.id}" aria-label="تعديل ${x.item}">${icon('edit')}</button></div>
       <div class="year">${Array.from({ length: 12 }, (_, i) => {
     const m = `${ui.year}-${String(i + 1).padStart(2, '0')}`, on = paid(x.id, m), l = ms.format(asDate(m));
-    return isDue(x, m) || on ? html`<button data-act="pay" data-c="subs" data-id="${x.id}" data-m="${m}" aria-pressed="${!!on}" class="${!on && m < now ? 'late' : ''}" aria-label="${x.item} ${monthName(m)}: ${on ? 'اتدفع' : 'لسه'}">${l}</button>` : html`<span>${l}</span>`;
+    return isDue(x, m) || on ? html`<button data-act="pay" data-c="subs" data-id="${x.id}" data-m="${m}" aria-pressed="${String(!!on)}" class="${!on && m < now ? 'late' : ''}" aria-label="${x.item} ${monthName(m)}: ${on ? 'اتدفع' : 'لسه'}">${l}</button>` : html`<span>${l}</span>`;
   })}</div></div>`)}
     <div class="months" style="justify-content:center;margin:8px 0 0"><button class="ib" data-act="year" data-n="-1" aria-label="السنة اللي فاتت">${icon('back')}</button><b class="num" style="min-width:64px">${ui.year}</b><button class="ib" data-act="year" data-n="1" aria-label="السنة الجاية">${icon('next')}</button></div>`
     : html`<div class="card empty"><p>ضيف البند اللي مشترك فيه عشان يظهر في كشف الشهر.</p></div>`}</section>
@@ -160,9 +160,9 @@ const expenses = () => {
   return html`<div class="hero"><div class="hero-in">${months()}<p class="big"><small>المصروفات المدفوعة</small>${total(t)}</p>
     ${Object.values(left).some(Boolean) && html`<p style="color:var(--on-ink-2)">لسه عليك ${total(left)}</p>`}</div></div>
   <div class="head"><h1>المصروفات</h1><button class="btn pri" data-act="expense">${icon('plus')}إضافة مصروف</button></div>
-  ${!rows.length ? empty('مفيش مصروفات في الشهر ده', 'سجّل الاستضافة والدومينات والاشتراكات، وهتتجمع لوحدها تحت كل بند.') : html`<div class="two">${cats.map(c => html`<div class="card"><div class="ch" style="display:block"><div style="display:flex;gap:12px"><h2 class="grow">${c.name}</h2><b class="name">${total(c.t)}</b></div>
+  ${!rows.length ? empty('مفيش مصروفات في الشهر ده', 'سجّل الاستضافة والدومينات والاشتراكات، وهتتجمع لوحدها تحت كل بند.') : html`<div class="two">${cats.map(c => html`<div class="card" data-node="${c.name}"><div class="ch" style="display:block"><div style="display:flex;gap:12px"><h2 class="grow">${c.name}</h2><b class="name">${total(c.t)}</b></div>
     ${c.t[main] && html`<div class="meter" aria-hidden="true"><i style="width:${Math.round(c.t[main] / max[main] * 100)}%"></i></div>`}</div>
-    ${c.rs.map(({ r, p }) => html`<div class="row"><button class="grow" style="text-align:start" data-act="expense" data-id="${r.id}" aria-label="تعديل ${r.note || r.item}"><p>${r.note || CYCLE[r.cycle]}</p>
+    ${c.rs.map(({ r, p }) => html`<div class="row" data-node="${r.id}"><button class="grow" style="text-align:start" data-act="expense" data-id="${r.id}" aria-label="تعديل ${r.note || r.item}"><p>${r.note || CYCLE[r.cycle]}</p>
       <p class="t3">${money(p?.amount ?? r.amount, p?.cur ?? r.cur)} · ${[r.note && CYCLE[r.cycle], accName(r.accountId), get('clients', r.clientId)?.name].filter(Boolean).join(' · ') || 'تعديل'}</p></button>${payBtn('expenses', r, ui.month, r.note || r.item)}</div>`)}</div>`)}</div>`}`;
 };
 
@@ -178,20 +178,20 @@ const accounts = () => {
   })}</div>`}`;
 };
 
-export const SYNC = { busy: 'بيزامن', ok: 'متزامن', offline: 'من غير نت', error: 'المزامنة واقفة' };
+export const SYNC = { off: '', busy: 'بيزامن', ok: 'متزامن', offline: 'من غير نت', error: 'المزامنة واقفة' };
 const link = (href, i, l, s) => html`<a class="row" href="${href}">${icon(i)}<div class="grow"><p>${l}</p><p class="t3">${s}</p></div>${icon('next')}</a>`;
 const more = () => html`<div class="head"><h1>المزيد</h1></div><div class="card">
-  ${link('#/followups', 'bell', 'المتابعة', `${all('followups').filter(f => !f.done).length} مفتوحة`)}${link('#/accounts', 'key', 'الأكونتات', 'مين مشترك في أنهي أكونت')}${link('#/settings', 'gear', 'الإعدادات', 'النسخة الاحتياطية والمزامنة والمظهر')}</div>`;
+  ${link('#/followups', 'bell', 'المتابعة', `${all('followups').filter(f => !f.done).length} مفتوحة`)}${link('#/accounts', 'key', 'الأكونتات', 'مين مشترك في أنهي أكونت')}${link('#/settings', 'gear', 'الإعدادات', 'ربط الشيت والنسخة الاحتياطية والمظهر')}</div>`;
 
 const settings = () => {
   const theme = localStorage.getItem('am-manager:theme') || 'auto', on = ui.sync !== 'off';
   return html`<div class="head"><h1>الإعدادات</h1></div>
   <div class="card"><div class="row"><label class="grow" for="s-cur">العملة الأساسية</label><select id="s-cur" data-set="cur" style="width:150px">${Object.entries(CUR).map(([k, l]) => html`<option value="${k}" ${k === defCur() ? html`selected` : ''}>${l} ${k}</option>`)}</select></div>
   <div class="row"><label class="grow" for="s-th">المظهر</label><select id="s-th" data-set="theme" style="width:150px">${[['auto', 'زي الجهاز'], ['light', 'فاتح'], ['dark', 'غامق']].map(([k, l]) => html`<option value="${k}" ${k === theme ? html`selected` : ''}>${l}</option>`)}</select></div></div>
-  <section><div class="sh"><h2>النسخة الاحتياطية</h2></div><div class="card" style="padding:16px"><p class="t2" style="margin-bottom:12px">بياناتك محفوظة على الجهاز ده. لو مسحت بيانات المتصفح هتتمسح، فنزّل نسخة كل فترة.</p>
+  <section><div class="sh"><h2>النسخة الاحتياطية</h2></div><div class="card" style="padding:16px"><p class="t2" style="margin-bottom:12px">${on ? 'بياناتك على الجهاز ده وفي الشيت. النسخة دي أمان زيادة.' : 'بياناتك محفوظة على الجهاز ده بس. لو مسحت بيانات المتصفح هتتمسح، فنزّل نسخة كل فترة.'}</p>
     <div class="btns"><button class="btn" data-act="export">${icon('down')}تنزيل نسخة</button><button class="btn" data-act="import">${icon('up')}استرجاع نسخة</button></div></div></section>
-  <section><div class="sh"><h2>المزامنة بين أجهزتك</h2></div><div class="card" style="padding:16px"><p class="t2" style="margin-bottom:12px">${on ? html`${SYNC[ui.sync]}${ui.syncMsg && html`: ${ui.syncMsg}`}` : 'نفس البيانات على الموبايل والكمبيوتر، مجانًا، في مستودع GitHub خاص بيك.'}</p>
-    <div class="btns">${on ? html`<button class="btn" data-act="sync">${icon('cloud')}زامن دلوقتي</button><button class="btn del" data-act="unsync">افصل الجهاز ده</button>` : html`<button class="btn" data-act="connect">${icon('cloud')}تفعيل المزامنة</button>`}</div></div></section>
+  <section><div class="sh"><h2>Google Sheets</h2></div><div class="card" style="padding:16px"><p class="t2" style="margin-bottom:12px">${on ? html`${SYNC[ui.sync]}${ui.syncMsg && html`: ${ui.syncMsg}`}` : 'اربط التطبيق بالشيت بتاعك، وكل أجهزتك هتشوف نفس البيانات.'}</p>
+    <div class="btns">${on ? html`<button class="btn" data-act="sync">${icon('cloud')}زامن دلوقتي</button><button class="btn" data-act="phone">${icon('phone')}اربط جهاز تاني</button><button class="btn del" data-act="unsync">افصل الجهاز ده</button>` : html`<button class="btn pri" data-act="connect">${icon('sheet')}ربط بالشيت</button>`}</div></div></section>
   <section><div class="sh"><h2>التثبيت على الموبايل</h2></div><div class="card" style="padding:16px">${matchMedia('(display-mode:standalone)').matches ? html`<p>التطبيق متثبت على الجهاز ده.</p>` : html`${ui.install && html`<button class="btn" data-act="install" style="margin-bottom:12px">${icon('down')}ثبّت التطبيق</button>`}
     <p class="t2">أندرويد: افتح قايمة Chrome واختار «تثبيت التطبيق».</p><p class="t2">آيفون: من Safari دوس زرار المشاركة واختار «إضافة إلى الشاشة الرئيسية».</p>`}</div></section>`;
 };
@@ -203,4 +203,4 @@ export const nav = at => html`<div class="brand">${mark}</div>${NAV.map(([r, i, 
   const on = r === at || (r === 'clients' && at === 'client') || (r === 'more' && ['followups', 'accounts', 'settings'].includes(at));
   return html`<a href="#/${r}" class="${k}" ${on ? html`aria-current="page"` : ''}>${icon(i)}${l}</a>`;
 })}`;
-export const top = () => html`<div class="bar"><a href="#/" aria-label="الصفحة الأولى">${mark}</a>${ui.sync !== 'off' && html`<a class="sync" href="#/settings">${icon('cloud')}${SYNC[ui.sync]}</a>`}</div>`;
+export const top = () => html`<div class="bar"><a href="#/" aria-label="الصفحة الأولى">${mark}</a>${ui.sync !== 'off' && html`<button class="sync ${ui.sync}" data-act="sync" aria-label="${SYNC[ui.sync]}، زامن دلوقتي">${icon('cloud')}${SYNC[ui.sync]}</button>`}</div>`;

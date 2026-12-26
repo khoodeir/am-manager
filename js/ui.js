@@ -4,6 +4,25 @@ const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const out = v => v instanceof Raw ? v.s : Array.isArray(v) ? v.map(out).join('') : v === null || v === undefined || v === false ? '' : esc(v);
 export const html = (s, ...v) => new Raw(s.reduce((a, t, i) => a + out(v[i - 1]) + t));
 export const put = (el, h) => { el.innerHTML = out(h); };
+
+/** Updates el to match h while keeping the nodes that are already there, so focus, scroll and transitions survive. */
+export const morph = (el, h) => { const t = document.createElement('template'); t.innerHTML = out(h); kids(el, t.content); };
+const same = (a, b) => a.nodeName === b.nodeName && a.dataset?.node === b.dataset?.node;
+const kids = (a, b) => {
+  const keyed = new Map([...a.children].filter(n => n.dataset.node).map(n => [n.dataset.node, n]));
+  let cur = a.firstChild;
+  for (const n of [...b.childNodes]) {
+    const m = n.dataset?.node ? keyed.get(n.dataset.node) : cur;
+    if (!m || !same(m, n)) { a.insertBefore(n, cur); continue; }
+    if (m === cur) cur = cur.nextSibling; else a.insertBefore(m, cur);
+    if (m.nodeType !== 1) { if (m.data !== n.data) m.data = n.data; continue; }
+    for (const { name } of [...m.attributes]) if (!n.hasAttribute(name)) m.removeAttribute(name);
+    for (const { name, value } of n.attributes) if (m.getAttribute(name) !== value) m.setAttribute(name, value);
+    kids(m, n);
+    if (m.nodeName === 'SELECT') m.value = n.value;
+  }
+  while (cur) { const x = cur; cur = cur.nextSibling; x.remove(); }
+};
 export const $ = (q, r = document) => r.querySelector(q);
 
 const I = {
@@ -20,6 +39,7 @@ const I = {
   edit: 'M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z',
   key: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
   bell: 'M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0',
+  sheet: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM3 9h18M3 15h18M12 9v12',
   gear: 'M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6',
   down: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3', up: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12',
   cloud: 'M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9z', search: 'M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0M21 21l-4.35-4.35',
@@ -37,23 +57,36 @@ export const toast = (msg, undo) => {
   timer = setTimeout(() => t.classList.remove('on'), undo ? 6000 : 3500);
 };
 
-const openDialog = body => {
+export const openDialog = body => {
   const d = document.createElement('dialog');
   put(d, body);
   document.body.append(d);
   const close = d.close.bind(d);
-  d.close = () => { if (d.open) close(); d.remove(); }; // gone at once: a second tap can't save twice
+  d.close = () => {
+    if (d.inert) return;
+    d.inert = true; // closing: a second tap can't save twice
+    const end = () => { if (d.open) close(); d.remove(); };
+    if (matchMedia('(prefers-reduced-motion:reduce)').matches) return end();
+    d.classList.add('out'); setTimeout(end, 170);
+  };
+  d.addEventListener('cancel', e => { e.preventDefault(); d.close(); });
   d.addEventListener('close', () => d.remove());
-  d.addEventListener('click', e => { if (e.target.closest('[data-x]')) d.close(); });
+  d.addEventListener('click', e => {
+    if (e.target.closest('[data-x]')) return d.close();
+    if (e.target !== d || !d.dataset.easy) return; // tapping outside closes only sheets with nothing typed in them
+    const b = d.getBoundingClientRect();
+    if (e.clientY < b.top || e.clientY > b.bottom || e.clientX < b.left || e.clientX > b.right) d.close();
+  });
   d.showModal();
   return d;
 };
 
-export const ask = (title, text, yes) => new Promise(res => {
+export const ask = (title, text, yes, calm) => new Promise(res => {
   const d = openDialog(html`<div class="dh"><h2>${title}</h2></div><div class="db"><p>${text}</p></div>
-    <div class="df"><button type="button" class="btn del grow" data-yes>${yes}</button><button type="button" class="btn grow" data-x autofocus>إلغاء</button></div>`);
+    <div class="df"><button type="button" class="btn ${calm ? 'pri' : 'del'} grow" data-yes>${yes}</button><button type="button" class="btn grow" data-x autofocus>إلغاء</button></div>`);
   let ok = false;
-  $('[data-yes]', d).onclick = () => { ok = true; d.close(); };
+  $('[data-yes]', d).onclick = () => { ok = true; d.close(); res(true); };
+  d.dataset.easy = 1;
   d.addEventListener('close', () => res(ok));
 });
 
@@ -72,7 +105,7 @@ const field = (f, v) => {
 };
 
 /** A form in a sheet. save(values) returns {field: message} to reject, or nothing to close. */
-export const sheet = ({ title, fields, values = {}, save, remove, action = 'حفظ' }) => {
+export const sheet = ({ title, fields, values = {}, save, remove, action = 'حفظ', waiting }) => {
   const d = openDialog(html`<form novalidate><div class="dh"><h2>${title}</h2><button type="button" class="ib" data-x aria-label="إغلاق">${icon('x')}</button></div>
     <div class="db">${fields.map(f => f.node || field(f, values[f.k]))}</div>
     <div class="df"><button class="btn pri">${action}</button>${remove && html`<button type="button" class="btn del" data-rm>حذف</button>`}</div></form>`);
@@ -86,15 +119,16 @@ export const sheet = ({ title, fields, values = {}, save, remove, action = 'حف
     e.preventDefault();
     if (busy) return;
     busy = true;
+    const go = $('.df .pri', d);
     const v = {};
     for (const f of fields) if (f.k) { const el = $('#f-' + f.k, d); v[f.k] = f.type === 'check' ? el.checked : el.value.trim(); }
     let errs = {};
     for (const f of fields) if (f.req && !v[f.k]) errs[f.k] = f.req;
-    try { if (!Object.keys(errs).length) errs = await save(v) || {}; }
-    catch (x) { console.error(x); toast('الحفظ مانفعش. مساحة التخزين في المتصفح ممكن تكون مليانة.'); busy = false; return; }
+    try { if (!Object.keys(errs).length) { if (waiting) { go.textContent = waiting; go.classList.add('wait'); } errs = await save(v) || {}; } }
+    catch (x) { console.error(x); toast('الحفظ مانفعش. مساحة التخزين في المتصفح ممكن تكون مليانة.'); busy = false; go.classList.remove('wait'); return; }
     const bad = Object.keys(errs);
     if (!bad.length) return d.close();
-    busy = false;
+    busy = false; go.textContent = action; go.classList.remove('wait');
     for (const f of fields) if (f.k && f.type !== 'check') {
       const p = $(`#f-${f.k}-e`, d);
       p.hidden = !errs[f.k]; p.textContent = errs[f.k] || '';

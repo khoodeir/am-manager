@@ -1,8 +1,8 @@
 // Bump VERSION on every release: it is what makes installed phones pick up new files.
-const VERSION = '1';
+const VERSION = '2';
 const PREFIX = 'am-manager-', CACHE = PREFIX + VERSION;
-const FILES = ['./', 'manifest.webmanifest', 'css/app.css',
-  ...['app', 'views', 'ui', 'store', 'sync', 'logic'].map(f => `js/${f}.js`),
+const FILES = ['./', 'manifest.webmanifest', 'css/app.css', 'sheet/code.js',
+  ...['app', 'views', 'ui', 'store', 'sync', 'logic', 'qrcode'].map(f => `js/${f}.js`),
   ...['arabic', 'latin'].flatMap(s => [400, 500, 600].map(w => `fonts/plex-${s}-${w}.woff2`)),
   ...['icon-192', 'icon-512', 'maskable-512', 'apple-touch-icon', 'favicon'].map(i => `icons/${i}.png`)];
 

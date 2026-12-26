@@ -1,16 +1,18 @@
-import { $, html, put, icon, sheet, ask, toast } from './ui.js';
+import { $, html, put, morph, icon, sheet, openDialog, ask, toast } from './ui.js';
 import { all, get, uid, commit, paid, setPaid, snapshot, absorb, importBackup, onChange, loadError } from './store.js';
-import { monthOf, dayOf, addMonths, parseAmount, safeUrl, fold, payId } from './logic.js';
+import { monthOf, dayOf, addMonths, parseAmount, safeUrl, fold, payId, merge, stable } from './logic.js';
 import { routes, nav, top, ui, CUR, CYCLE, SITE, defCur, monthName, moneyText } from './views.js';
-import { check, syncOnce } from './sync.js';
+import { readLink, makeLink, exchange } from './sync.js';
 
 /* ---------- screen ---------- */
 const where = () => location.hash.replace(/^#\/?/, '').split('/');
+let shownAt = null;
+const replay = (el, c) => { el.classList.remove(c); void el.offsetWidth; el.classList.add(c); };
 const draw = () => {
-  const [r, id] = where(), at = Object.hasOwn(routes, r) ? r : '';
-  const f = document.activeElement, sel = f?.dataset?.act && f.closest('#view') ? `[data-act="${f.dataset.act}"]` + ['id', 'm', 'n', 'v'].map(k => f.dataset[k] !== undefined ? `[data-${k}="${CSS.escape(f.dataset[k])}"]` : '').join('') : null;
-  put($('#nav'), nav(at)); put($('#top'), top()); put($('#view'), routes[at](id));
-  if (sel) $('#view ' + sel)?.focus({ preventScroll: true });
+  const [r, id] = where(), at = Object.hasOwn(routes, r) ? r : '', view = $('#view'), here = at + '/' + (id || '');
+  morph($('#nav'), nav(at)); morph($('#top'), top());
+  if (here === shownAt) morph(view, routes[at](id));
+  else { put(view, routes[at](id)); replay(view, 'enter'); shownAt = here; }
   filter();
 };
 const filter = () => {
@@ -22,6 +24,7 @@ const filter = () => {
   if (none) { none.hidden = n > 0; none.previousElementSibling.hidden = !n; }
 };
 addEventListener('hashchange', () => {
+  if (where()[0] === 'link') return linkDevice();
   document.querySelectorAll('dialog').forEach(d => d.close());
   ui.q = ''; draw(); scrollTo(0, 0); $('#view').focus({ preventScroll: true });
 });
@@ -179,16 +182,17 @@ const togglePay = ({ c, id, m }) => {
   const r = get(c, id), was = paid(id, m);
   if (!r) return;
   setPaid(r, m, !was, dayOf(new Date()));
+  if (!was) { document.querySelectorAll(`[data-act=pay][data-id="${CSS.escape(id)}"][data-m="${m}"]`).forEach(b => replay(b, 'just')); navigator.vibrate?.(12); }
   const who = get('clients', r.clientId)?.name || r.item;
   toast(was ? `اتلغى دفع ${who} لشهر ${monthName(m)}` : `اتسجل ${moneyText(r.amount, r.cur)} من ${c === 'subs' ? who : r.item}`, () => commit([['payments', was || { id: payId(id, m), del: true }]]));
 };
 const acts = {
   pay: togglePay,
-  month: ({ n }) => { ui.month = n === '0' ? monthOf(new Date()) : addMonths(ui.month, +n); draw(); },
+  month: ({ n }) => { ui.month = n === '0' ? monthOf(new Date()) : addMonths(ui.month, +n); draw(); replay($('#view'), 'swap'); },
   year: ({ n }) => { ui.year += +n; draw(); },
   filter: ({ k, v }) => { ui[k] = v; draw(); },
   done: ({ id }) => { const f = get('followups', id); commit([['followups', { ...f, done: !f.done }]]); if (!f.done) toast('خلصت', () => commit([['followups', f]])); },
-  copy: async ({ text }) => { try { await navigator.clipboard.writeText(text); toast('اللينك اتنسخ'); } catch { toast('النسخ مانفعش. افتح اللينك وانسخه من المتصفح.'); } },
+  copy: async ({ text, said }) => { try { await navigator.clipboard.writeText(text); toast(said || 'اللينك اتنسخ'); } catch { toast('النسخ مانفعش. جرّب تاني.'); } },
   export: () => {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(snapshot())], { type: 'application/json' }));
@@ -208,27 +212,62 @@ const acts = {
   install: async () => { ui.install?.prompt(); await ui.install?.userChoice; ui.install = null; draw(); },
   sync: () => runSync(true),
   unsync: async () => {
-    if (!await ask('تفصل الجهاز ده؟', 'البيانات هتفضل على الجهاز وفي GitHub، بس التعديلات الجديدة مش هتتزامن.', 'افصل')) return;
+    if (!await ask('تفصل الجهاز ده؟', 'البيانات هتفضل على الجهاز وفي الشيت، بس التعديلات الجديدة مش هتتنقل بينهم.', 'افصل')) return;
     localStorage.removeItem(CFG); setSync('off');
   },
+  code: async (_, b) => {
+    try {
+      const text = fetch('sheet/code.js').then(r => { if (!r.ok) throw 0; return r.text(); });
+      // Safari only allows copying inside the tap itself, so it gets the promise rather than the text.
+      if (window.ClipboardItem && navigator.clipboard.write) await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then(t => new Blob([t], { type: 'text/plain' })) })]);
+      else await navigator.clipboard.writeText(await text);
+      b.lastChild.textContent = 'الكود اتنسخ'; replay(b, 'just');
+    } catch { b.lastChild.textContent = 'النسخ مانفعش، جرّب تاني'; }
+  },
   connect: () => sheet({
-    title: 'تفعيل المزامنة', action: 'وصّل', values: { repo: JSON.parse(localStorage.getItem(CFG + ':repo') || '""') },
-    fields: [{ node: html`<ol style="padding-inline-start:20px;display:grid;gap:8px"><li><a class="btn txt" style="padding:0;min-height:32px" href="https://github.com/new?name=am-data&visibility=private" target="_blank" rel="noopener noreferrer">اعمل مستودع خاص ${icon('open')}</a> ولازم يكون Private.</li>
-      <li><a class="btn txt" style="padding:0;min-height:32px" href="https://github.com/settings/personal-access-tokens/new?name=AM&contents=write" target="_blank" rel="noopener noreferrer">اعمل مفتاح دخول ${icon('open')}</a> واختار المستودع ده بس، وصلاحية Contents: Read and write.</li></ol>` },
-    { k: 'repo', label: 'المستودع', type: 'code', ph: 'username/am-data', req: 'اكتب اسم المستودع' }, { k: 'token', label: 'المفتاح', type: 'secret', req: 'الصق المفتاح', hint: 'بيتحفظ على الجهاز ده بس. كرر الخطوة دي على كل جهاز.' }],
+    title: 'ربط بالشيت', action: 'اربط', waiting: 'بيجرّب الاتصال',
+    fields: [{ node: html`<ol class="steps">
+      <li>افتح الشيت من الكمبيوتر، ومن قايمة Extensions (الإضافات) اختار Apps Script.</li>
+      <li>امسح المكتوب هناك، والصق الكود ده مكانه، واحفظ.<br><button type="button" class="btn" data-act="code">${icon('copy')}<span>انسخ الكود</span></button></li>
+      <li>دوس Deploy وبعدها New deployment، ومن الترس اختار Web app.</li>
+      <li>خلي Execute as على Me، وWho has access على Anyone، ودوس Deploy.</li>
+      <li>وافق على الإذن. لو ظهر تحذير، دوس Advanced وبعدها Go to project.</li>
+      <li>انسخ Web app URL والصقه هنا.</li></ol>` },
+    { k: 'url', label: 'لينك الربط', type: 'url', ph: 'https://script.google.com/…/exec', req: 'الصق اللينك', hint: 'لو جهاز تاني مربوط خلاص، الصق اللينك اللي طلعلك منه.' }],
     async save(v) {
-      const cfg = { repo: v.repo.replace(/^https:\/\/github\.com\//, '').replace(/(\.git)?\/?$/, ''), token: v.token };
-      try { await check(cfg); } catch (e) { return { [['repo', 'public'].includes(e.message) ? 'repo' : 'token']: WHY[e.message] || WHY.server }; }
-      localStorage.setItem(CFG, JSON.stringify(cfg)); localStorage.setItem(CFG + ':repo', JSON.stringify(cfg.repo));
-      runSync(true);
+      const url = readLink(v.url);
+      if (!url) return { url: 'ده مش لينك الربط. لازم يبدأ بـ script.google.com وينتهي بـ exec' };
+      try { absorb(await exchange(url, snapshot())); } catch (e) { return { url: WHY[e.message] || WHY.script }; }
+      localStorage.setItem(CFG, url); setSync('ok'); toast('الشيت اتربط');
     },
   }),
+  phone: async () => {
+    const link = makeLink(localStorage.getItem(CFG), location.href);
+    const { default: qrcode } = await import('./qrcode.js');
+    const q = qrcode(0, 'M'); q.addData(link); q.make();
+    const n = q.getModuleCount(); let d = '';
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += `M${x} ${y}h1v1h-1z`;
+    openDialog(html`<div class="dh"><h2>اربط جهاز تاني</h2><button type="button" class="ib" data-x aria-label="إغلاق">${icon('x')}</button></div>
+      <div class="db"><svg class="qr" viewBox="-3 -3 ${n + 6} ${n + 6}" role="img" aria-label="كود الربط"><path d="${d}"/></svg>
+      <p>افتح كاميرا الموبايل على الكود، وافتح اللينك اللي يظهر.</p><p class="t2">على الآيفون: ثبّت التطبيق على الشاشة الرئيسية الأول، وبعدها انسخ اللينك والصقه جواه من الإعدادات.</p>
+      <p class="note">أي حد معاه الكود ده يقدر يشوف بياناتك ويعدّلها. متبعتوش لحد غيرك.</p></div>
+      <div class="df"><button type="button" class="btn pri" data-act="copy" data-text="${link}">${icon('copy')}انسخ اللينك</button></div>`).dataset.easy = 1;
+  },
 };
+/** Opened from another device's code. Always asks: linking sends this device's data to that sheet. */
+async function linkDevice() {
+  const url = readLink(location.href);
+  history.replaceState(null, '', '#/'); shownAt = null; draw();
+  if (!url) return toast('لينك الربط مش مظبوط. اعمل كود جديد من الجهاز الأول.');
+  if (localStorage.getItem(CFG) === url) return toast('الجهاز ده مربوط خلاص');
+  if (!await ask('تربط الجهاز ده بالشيت؟', 'بيانات الجهاز ده هتتجمع مع اللي في الشيت. وافق بس لو إنت اللي عامل الكود.', 'اربط', true)) return;
+  localStorage.setItem(CFG, url); runSync(true);
+}
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
   if (!b) return;
   const d = b.dataset;
-  try { acts[d.act] ? acts[d.act](d) : forms[d.act](d.id, d.client); }
+  try { acts[d.act] ? acts[d.act](d, b) : forms[d.act](d.id, d.client); }
   catch (x) { console.error(x); toast('الحفظ مانفعش. نزّل نسخة احتياطية وجرّب تاني.'); }
 });
 document.addEventListener('input', e => { if (e.target.matches('[data-search]')) { ui.q = e.target.value; filter(); } });
@@ -239,32 +278,37 @@ document.addEventListener('change', e => {
 });
 
 /* ---------- sync ---------- */
-const CFG = 'am-manager:sync';
+const CFG = 'am-manager:sheet';
+['am-manager:sync', 'am-manager:sync:repo'].forEach(k => localStorage.removeItem(k)); // the old GitHub link and its key
 const WHY = {
-  token: 'المفتاح غلط أو انتهى.', forbidden: 'المفتاح مالوش صلاحية Contents على المستودع ده.', repo: 'المستودع مش موجود، أو المفتاح مش شايفه.',
-  public: 'المستودع ده عام وأي حد يقدر يشوفه. خليه Private الأول.', offline: 'مفيش اتصال بالإنترنت.', format: 'الملف اللي في المستودع مش بتاع التطبيق.', server: 'GitHub مردش صح. جرّب كمان شوية.',
+  offline: 'مفيش اتصال بالإنترنت.', slow: 'الشيت بطيء دلوقتي. هنجرّب تاني لوحدنا.',
+  access: 'مقدرناش نوصل للشيت. راجع النت، وإن Who has access على Anyone.', script: 'الكود اللي في الشيت رجّع خطأ. انسخ الكود من جديد واعمل New deployment.',
 };
-const setSync = (s, msg = '') => { ui.sync = s; ui.syncMsg = msg; if (where()[0] === 'settings') draw(); else put($('#top'), top()); };
-let timer, running = false, again = false;
-const queueSync = () => { if (localStorage.getItem(CFG)) { clearTimeout(timer); timer = setTimeout(runSync, 2000); } };
+const setSync = (s, msg = '') => { if (ui.sync === s && ui.syncMsg === msg) return; ui.sync = s; ui.syncMsg = msg; if (where()[0] === 'settings') draw(); else morph($('#top'), top()); };
+let timer, running = false, again = false, last = 0;
+const queueSync = () => { if (localStorage.getItem(CFG)) { clearTimeout(timer); timer = setTimeout(runSync, 1200); } };
 async function runSync(loud) {
-  const cfg = JSON.parse(localStorage.getItem(CFG) || 'null');
-  if (!cfg) return;
+  const url = localStorage.getItem(CFG);
+  if (!url) return;
   if (running) { again = true; return; }
-  running = true; setSync('busy');
+  running = true; if (loud !== 'quiet') setSync('busy');
   try {
-    await check(cfg); // it may have been made public since
-    await syncOnce(cfg, snapshot, absorb);
-    if (localStorage.getItem(CFG)) setSync('ok');
-    if (loud === true) toast('اتزامن');
+    const data = await exchange(url, snapshot());
+    if (localStorage.getItem(CFG) === url) {
+      if (stable(merge(snapshot(), data)) !== stable(snapshot())) absorb(data);
+      setSync('ok'); last = Date.now();
+      if (loud === true) toast('كله متزامن');
+    }
   } catch (e) {
     if (!WHY[e.message]) console.error(e);
-    setSync(e.message === 'offline' ? 'offline' : 'error', WHY[e.message] || WHY.server);
+    if (localStorage.getItem(CFG) === url) setSync(e.message === 'offline' ? 'offline' : 'error', WHY[e.message] || WHY.script);
     if (loud === true) toast(ui.syncMsg);
   }
   running = false;
   if (again) { again = false; queueSync(); }
 }
+// Picks up what was typed in the sheet while the app is open.
+setInterval(() => { if (!document.hidden && !document.querySelector('dialog') && Date.now() - last > 20000) { last = Date.now(); runSync('quiet'); } }, 5000);
 addEventListener('online', () => runSync());
 
 /* ---------- start ---------- */
@@ -276,10 +320,18 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   const d = dayOf(new Date());
   if (d !== day) { if (ui.month === day.slice(0, 7)) ui.month = d.slice(0, 7); day = d; draw(); } // left open overnight
-  runSync();
+  runSync('quiet');
 });
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); ui.install = e; if (where()[0] === 'settings') draw(); });
-theme(); draw(); runSync();
+theme();
+if (localStorage.getItem(CFG)) ui.sync = 'busy';
+if (where()[0] === 'link') linkDevice(); else draw();
+runSync();
 if (loadError) toast('البيانات المحفوظة كان فيها مشكلة. استرجع آخر نسخة احتياطية من الإعدادات.');
 navigator.storage?.persist?.();
-if ('serviceWorker' in navigator && !(location.hostname === 'localhost' && !new URLSearchParams(location.search).has('sw'))) navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator && !(location.hostname === 'localhost' && !new URLSearchParams(location.search).has('sw'))) {
+  const had = navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').catch(console.warn);
+  // A new version is ready: move to it, but never while a form is open.
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) (function go() { document.querySelector('dialog') ? setTimeout(go, 2000) : location.reload(); })(); });
+}

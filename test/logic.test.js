@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as L from '../js/logic.js';
-import { syncOnce, check } from '../js/sync.js';
+import { readLink, makeLink, exchange } from '../js/sync.js';
 
 const sub = { id: 's', start: '2026-10', cycle: 'monthly', amount: 500, cur: 'EGP' };
 
@@ -60,43 +60,18 @@ test('clean rejects other files and drops broken records', () => {
   assert.deepEqual(L.clean(d).subs, {});
 });
 
-// A stand-in for GitHub with real sha conflict behaviour
-const fakeHub = ({ isPrivate = true } = {}) => {
-  const hub = { text: null, sha: 0, puts: 0, beforePut: null };
-  globalThis.fetch = async (url, o = {}) => {
-    const res = (status, body) => ({ status, ok: status < 300, json: async () => body, text: async () => JSON.stringify(body) });
-    if (!url.includes('/contents/')) return res(200, { private: isPrivate });
-    if (o.method === 'PUT') {
-      hub.beforePut?.(); hub.beforePut = null;
-      const b = JSON.parse(o.body);
-      if (hub.text !== null && b.sha !== String(hub.sha)) return res(409, {});
-      hub.text = Buffer.from(b.content, 'base64').toString(); hub.sha++; hub.puts++;
-      return res(200, {});
-    }
-    return hub.text === null ? res(404, {}) : res(200, { sha: String(hub.sha), encoding: 'base64', content: Buffer.from(hub.text).toString('base64') });
-  };
-  return hub;
-};
-const device = d => { let s = d; return { get: () => s, absorb: r => (s = L.merge(s, r)) }; };
-const cfg = { repo: 'me/data', token: 't' };
-
-test('two devices end up identical, Arabic intact, no needless writes', async () => {
-  const hub = fakeHub();
-  const a = device(mk('clients', { id: '1', name: 'أحمد', u: 1 })), b = device(mk('clients', { id: '2', name: 'سارة', u: 1 }));
-  await syncOnce(cfg, a.get, a.absorb); await syncOnce(cfg, b.get, b.absorb); await syncOnce(cfg, a.get, a.absorb);
-  assert.equal(L.stable(a.get()), L.stable(b.get()));
-  assert.equal(a.get().clients['1'].name, 'أحمد');
-  assert.equal(hub.puts, 2);
+const URL_ = 'https://script.google.com/macros/s/AKfycbx_0123456789-abcdefghij/exec';
+test('links: the web app URL, a shared link, and nothing else', () => {
+  assert.equal(readLink(' ' + URL_ + '?x=1 '), URL_);
+  assert.equal(readLink(makeLink(URL_, 'https://a.github.io/am/?r=1#/settings')), URL_);
+  assert.equal(readLink(URL_.replace('macros', 'a/macros/x-y.com')), URL_.replace('macros', 'a/macros/x-y.com'));
+  for (const bad of ['', 'https://evil.com/macros/s/AKfycbx_0123456789-abcdefghij/exec', 'https://script.google.com.evil.com/macros/s/AKfycbx_0123456789-abcdefghij/exec', 'https://a.io/#/link/' + btoa('https://evil.com'), 'https://docs.google.com/spreadsheets/d/1']) assert.equal(readLink(bad), '', bad);
 });
-test('a write that lands in between is merged, not overwritten', async () => {
-  const hub = fakeHub();
-  hub.text = JSON.stringify(L.emptyData());
-  hub.beforePut = () => { hub.text = JSON.stringify(mk('clients', { id: 'other', name: 'o', u: 1 })); hub.sha++; };
-  const a = device(mk('clients', { id: 'mine', name: 'm', u: 1 }));
-  await syncOnce(cfg, a.get, a.absorb);
-  assert.deepEqual(Object.keys(JSON.parse(hub.text).clients).sort(), ['mine', 'other']);
-});
-test('a public repository is refused', async () => {
-  fakeHub({ isPrivate: false });
-  await assert.rejects(check(cfg), /public/);
+test('exchange explains what went wrong', async () => {
+  const answer = t => { globalThis.fetch = async () => ({ text: async () => t }); };
+  answer(JSON.stringify({ ok: true, data: L.emptyData() }));
+  assert.deepEqual(await exchange(URL_, {}), L.emptyData());
+  answer('<html>Sign in</html>'); await assert.rejects(exchange(URL_, {}), /access/);
+  answer('{"ok":false,"error":"busy"}'); await assert.rejects(exchange(URL_, {}), /slow/);
+  answer('{"ok":true,"data":{}}'); await assert.rejects(exchange(URL_, {}), /script/);
 });

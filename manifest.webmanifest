@@ -1,5 +1,5 @@
 {
-  "id": "./", "name": "AM | المواقع والاشتراكات", "short_name": "AM",
+  "id": "/am-manager/", "name": "AM | المواقع والاشتراكات", "short_name": "AM",
   "description": "إدارة المواقع والمشتركين والمصروفات",
   "lang": "ar", "dir": "rtl", "start_url": "./", "scope": "./", "display": "standalone",
   "background_color": "#0E0F11", "theme_color": "#0E0F11",

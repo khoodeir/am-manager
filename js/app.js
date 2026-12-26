@@ -1,0 +1,285 @@
+import { $, html, put, icon, sheet, ask, toast } from './ui.js';
+import { all, get, uid, commit, paid, setPaid, snapshot, absorb, importBackup, onChange, loadError } from './store.js';
+import { monthOf, dayOf, addMonths, parseAmount, safeUrl, fold, payId } from './logic.js';
+import { routes, nav, top, ui, CUR, CYCLE, SITE, defCur, monthName, moneyText } from './views.js';
+import { check, syncOnce } from './sync.js';
+
+/* ---------- screen ---------- */
+const where = () => location.hash.replace(/^#\/?/, '').split('/');
+const draw = () => {
+  const [r, id] = where(), at = Object.hasOwn(routes, r) ? r : '';
+  const f = document.activeElement, sel = f?.dataset?.act && f.closest('#view') ? `[data-act="${f.dataset.act}"]` + ['id', 'm', 'n', 'v'].map(k => f.dataset[k] !== undefined ? `[data-${k}="${CSS.escape(f.dataset[k])}"]` : '').join('') : null;
+  put($('#nav'), nav(at)); put($('#top'), top()); put($('#view'), routes[at](id));
+  if (sel) $('#view ' + sel)?.focus({ preventScroll: true });
+  filter();
+};
+const filter = () => {
+  if (!$('[data-search]')) return;
+  const q = fold(ui.q.trim()), rows = document.querySelectorAll('[data-key]');
+  let n = 0;
+  rows.forEach(e => { e.hidden = !e.dataset.key.includes(q); n += !e.hidden; });
+  const none = $('[data-none]');
+  if (none) { none.hidden = n > 0; none.previousElementSibling.hidden = !n; }
+};
+addEventListener('hashchange', () => {
+  document.querySelectorAll('dialog').forEach(d => d.close());
+  ui.q = ''; draw(); scrollTo(0, 0); $('#view').focus({ preventScroll: true });
+});
+onChange(local => { draw(); if (local) queueSync(); });
+
+/* ---------- forms ---------- */
+const curs = Object.entries(CUR).map(([k, l]) => [k, `${l} ${k}`]);
+const monthOpts = (from, to, keep) => {
+  const now = monthOf(new Date()), o = [];
+  for (let i = from; i <= to; i++) o.push(addMonths(now, i));
+  if (keep && !o.includes(keep)) o.push(keep);
+  return o.sort().map(m => [m, monthName(m)]);
+};
+const clientOpts = first => [['', first], ...all('clients').sort((a, b) => a.name.localeCompare(b.name, 'ar')).map(c => [c.id, c.name])];
+const names = (c, k) => [...new Set(all(c).map(x => x[k]).filter(Boolean))];
+const accField = () => ({ k: 'acc', label: 'الأكونت', suggest: names('accounts', 'name'), hint: 'اختار أكونت أو اكتب اسم جديد وهيتضاف لوحده.' });
+/** Typed account name to id, adding the account when it is new. */
+const accOf = (name, ops) => {
+  if (!name) return '';
+  const a = all('accounts').find(x => fold(x.name) === fold(name));
+  if (a) return a.id;
+  const n = { id: uid(), name };
+  ops.push(['accounts', n]);
+  return n.id;
+};
+const amountFields = item => [
+  { k: 'amount', label: 'المبلغ', type: 'money', half: true, ph: '0' }, { k: 'cur', label: 'العملة', type: 'select', options: curs, half: true },
+  { k: 'cycle', label: 'بيتدفع', type: 'select', options: Object.entries(CYCLE), half: true },
+  { k: 'start', label: 'من شهر', type: 'select', options: monthOpts(-36, 12, item?.start), half: true }];
+const endField = item => ({ k: 'end', label: 'آخر شهر', type: 'select', options: [['', 'مستمر'], ...monthOpts(-36, 36, item?.end)], hint: 'لو وقف، اختار آخر شهر اتحسب عليه. الشهور القديمة بتفضل محفوظة.' });
+const BAD = { amount: 'اكتب مبلغ صحيح، زي 500', url: 'اللينك مش مظبوط، زي example.com', end: 'آخر شهر لازم يكون بعد أول شهر' };
+
+/** Editing the price also corrects this month's payment; older months keep what was really paid. */
+const fixPayments = (old, r, ops) => {
+  if (!old) return;
+  const once = r.cycle === 'once', m = once ? old.start : monthOf(new Date()), p = paid(old.id, m);
+  if (!p) return;
+  const moved = once && old.start !== r.start;
+  if (moved) ops.push(['payments', { id: p.id, del: true }]);
+  if (moved || old.amount !== r.amount || old.cur !== r.cur) ops.push(['payments', { ...p, id: payId(r.id, moved ? r.start : m), amount: r.amount, cur: r.cur }]);
+};
+const dropWith = (c, id) => [[c, { id, del: true }], ...all('payments').filter(p => p.id.startsWith(id + ':')).map(p => ['payments', { id: p.id, del: true }])];
+const remover = (title, text, ops, after) => async () => {
+  if (!await ask(title, text, 'حذف')) return false;
+  commit(ops()); after?.(); toast('اتحذف'); return true;
+};
+
+const forms = {
+  client(id) {
+    const c = get('clients', id);
+    sheet({
+      title: c ? 'تعديل المشترك' : 'مشترك جديد', values: c || { cur: defCur(), start: monthOf(new Date()), cycle: 'monthly' },
+      fields: [{ k: 'name', label: 'الاسم', req: 'اكتب اسم المشترك' }, { k: 'phone', label: 'الموبايل', type: 'tel', ph: '01xxxxxxxxx' },
+        ...(c ? [] : [{ k: 'item', label: 'البند اللي مشترك فيه', suggest: names('subs', 'item'), ph: 'استضافة، صيانة، إعلانات' }, ...amountFields(), accField(), { k: 'url', label: 'لينك الموقع', type: 'url', ph: 'example.com' }]),
+        { k: 'note', label: 'ملاحظات', type: 'area' }],
+      save(v) {
+        const e = {}, amount = c ? 0 : parseAmount(v.amount), url = c ? '' : safeUrl(v.url);
+        if (!c) {
+          if (v.item && amount === null) e.amount = BAD.amount;
+          if (!v.item && v.amount) e.item = 'اكتب اسم البند';
+          if (v.url && !url) e.url = BAD.url;
+        }
+        if (Object.keys(e).length) return e;
+        const rec = { ...c, id: c?.id || uid(), name: v.name, phone: v.phone, note: v.note }, ops = [['clients', rec]];
+        if (!c) {
+          const accountId = accOf(v.acc, ops);
+          if (v.item) ops.push(['subs', { id: uid(), clientId: rec.id, item: v.item, amount, cur: v.cur, cycle: v.cycle, start: v.start, end: '', accountId }]);
+          if (url) ops.push(['sites', { id: uid(), clientId: rec.id, name: new URL(url).hostname.replace(/^www\./, ''), url, accountId, status: 'live', renew: '' }]);
+        }
+        commit(ops); toast(c ? 'اتحفظ' : `${v.name} اتضاف`);
+      },
+      remove: c && remover(`حذف ${c.name}؟`, 'هتتحذف بنوده ودفعاته ومواقعه ومتابعاته. لو بس وقف الاشتراك، عدّل البند واختار آخر شهر عشان الحسابات القديمة تفضل.', () => [
+        ['clients', { id, del: true }], ...all('subs').filter(s => s.clientId === id).flatMap(s => dropWith('subs', s.id)),
+        ...['sites', 'followups'].flatMap(k => all(k).filter(x => x.clientId === id).map(x => [k, { id: x.id, del: true }]))], () => { location.hash = '#/clients'; }),
+    });
+  },
+  sub(id, clientId) {
+    const s = get('subs', id);
+    sheet({
+      title: s ? 'تعديل البند' : 'بند جديد', values: s ? { ...s, acc: get('accounts', s.accountId)?.name } : { cur: defCur(), start: monthOf(new Date()), cycle: 'monthly' },
+      fields: [{ k: 'item', label: 'البند', req: 'اكتب اسم البند', suggest: names('subs', 'item'), ph: 'استضافة، صيانة، إعلانات' }, ...amountFields(s), accField(), endField(s)],
+      save(v) {
+        const amount = parseAmount(v.amount);
+        if (amount === null) return { amount: BAD.amount };
+        if (v.end && v.end < v.start) return { end: BAD.end };
+        const ops = [], r = { ...s, id: s?.id || uid(), clientId: s?.clientId || clientId, item: v.item, amount, cur: v.cur, cycle: v.cycle, start: v.start, end: v.end, accountId: accOf(v.acc, ops) };
+        fixPayments(s, r, ops);
+        commit([...ops, ['subs', r]]); toast('اتحفظ');
+      },
+      remove: s && remover(`حذف بند ${s.item}؟`, 'هتتحذف كل دفعاته من الشهور اللي فاتت كمان. لو بس وقف، اختار آخر شهر بدل الحذف.', () => dropWith('subs', id)),
+    });
+  },
+  site(id, clientId) {
+    const s = get('sites', id);
+    sheet({
+      title: s ? 'تعديل الموقع' : 'موقع جديد', values: s ? { ...s, acc: get('accounts', s.accountId)?.name } : { clientId, status: 'live' },
+      fields: [{ k: 'name', label: 'اسم الموقع', req: 'اكتب اسم الموقع' }, { k: 'url', label: 'اللينك', type: 'url', req: 'اكتب لينك الموقع', ph: 'example.com' },
+        { k: 'clientId', label: 'صاحبه', type: 'select', options: clientOpts('من غير مشترك'), half: true }, { k: 'status', label: 'الحالة', type: 'select', options: Object.entries(SITE), half: true },
+        accField(), { k: 'renew', label: 'ميعاد تجديد الدومين أو الاستضافة', type: 'date' }],
+      save(v) {
+        const url = safeUrl(v.url);
+        if (!url) return { url: BAD.url };
+        const ops = [], accountId = accOf(v.acc, ops);
+        commit([...ops, ['sites', { ...s, id: s?.id || uid(), name: v.name, url, clientId: v.clientId, status: v.status, renew: v.renew, accountId }]]); toast('اتحفظ');
+      },
+      remove: s && remover(`حذف ${s.name}؟`, 'هيتشال من القايمة هنا بس. الموقع نفسه مش هيتأثر.', () => [['sites', { id, del: true }]]),
+    });
+  },
+  followup(id, clientId) {
+    const f = get('followups', id);
+    sheet({
+      title: f ? 'تعديل المتابعة' : 'متابعة جديدة', values: f || { clientId, date: dayOf(new Date()) },
+      fields: [{ k: 'text', label: 'هتتابع إيه', req: 'اكتب المطلوب متابعته' }, { k: 'date', label: 'الميعاد', type: 'date', req: 'اختار الميعاد' }, { k: 'clientId', label: 'المشترك', type: 'select', options: clientOpts('عام') }],
+      save(v) { commit([['followups', { ...f, id: f?.id || uid(), ...v }]]); toast('اتحفظ'); },
+      remove: f && remover('حذف المتابعة؟', f.text, () => [['followups', { id, del: true }]]),
+    });
+  },
+  expense(id) {
+    const x = get('expenses', id);
+    sheet({
+      title: x ? 'تعديل المصروف' : 'مصروف جديد', values: x ? { ...x, acc: get('accounts', x.accountId)?.name } : { cur: defCur(), start: ui.month, cycle: 'once', paid: true },
+      fields: [{ k: 'item', label: 'البند', req: 'اكتب اسم البند', suggest: [...new Set([...names('expenses', 'item'), 'استضافة', 'دومين', 'إعلانات', 'أدوات'])] }, { k: 'note', label: 'التفاصيل', ph: 'مثلاً تجديد دومين الموقع' },
+        ...amountFields(x), ...(x ? [endField(x)] : [{ k: 'paid', label: 'اتدفع خلاص', type: 'check' }]), accField(), { k: 'clientId', label: 'يخص مشترك', type: 'select', options: clientOpts('عام') }],
+      save(v) {
+        const amount = parseAmount(v.amount), end = v.end || '';
+        if (amount === null) return { amount: BAD.amount };
+        if (end && end < v.start) return { end: BAD.end };
+        const ops = [], r = { ...x, id: x?.id || uid(), item: v.item, note: v.note, amount, cur: v.cur, cycle: v.cycle, start: v.start, end, clientId: v.clientId, accountId: accOf(v.acc, ops) };
+        fixPayments(x, r, ops);
+        if (!x && v.paid) ops.push(['payments', { id: payId(r.id, r.start), amount, cur: r.cur, at: dayOf(new Date()) }]);
+        if (!x) ui.month = r.start;
+        commit([...ops, ['expenses', r]]); toast('اتحفظ');
+      },
+      remove: x && remover('حذف المصروف؟', 'هيتحذف من كل الشهور. لو بس وقف، اختار آخر شهر بدل الحذف.', () => dropWith('expenses', id)),
+    });
+  },
+  account(id) {
+    const a = get('accounts', id);
+    sheet({
+      title: a ? 'تعديل الأكونت' : 'أكونت جديد', values: a || {},
+      fields: [{ k: 'name', label: 'اسم الأكونت', req: 'اكتب اسم الأكونت', ph: 'مثلاً استضافة 1' }, { k: 'login', label: 'الإيميل أو اسم المستخدم', type: 'code', hint: 'متكتبش الباسورد هنا.' }, { k: 'url', label: 'لينك الدخول', type: 'url' }],
+      save(v) {
+        const url = safeUrl(v.url);
+        if (v.url && !url) return { url: BAD.url };
+        if (all('accounts').some(x => x.id !== id && fold(x.name) === fold(v.name))) return { name: 'فيه أكونت بنفس الاسم' };
+        commit([['accounts', { ...a, id: a?.id || uid(), ...v, url }]]); toast('اتحفظ');
+      },
+      remove: a && remover(`حذف ${a.name}؟`, 'المشتركين والمواقع اللي عليه هيفضلوا، بس من غير أكونت.', () => [['accounts', { id, del: true }]]),
+    });
+  },
+};
+
+/* ---------- actions ---------- */
+const togglePay = ({ c, id, m }) => {
+  const r = get(c, id), was = paid(id, m);
+  if (!r) return;
+  setPaid(r, m, !was, dayOf(new Date()));
+  const who = get('clients', r.clientId)?.name || r.item;
+  toast(was ? `اتلغى دفع ${who} لشهر ${monthName(m)}` : `اتسجل ${moneyText(r.amount, r.cur)} من ${c === 'subs' ? who : r.item}`, () => commit([['payments', was || { id: payId(id, m), del: true }]]));
+};
+const acts = {
+  pay: togglePay,
+  month: ({ n }) => { ui.month = n === '0' ? monthOf(new Date()) : addMonths(ui.month, +n); draw(); },
+  year: ({ n }) => { ui.year += +n; draw(); },
+  filter: ({ k, v }) => { ui[k] = v; draw(); },
+  done: ({ id }) => { const f = get('followups', id); commit([['followups', { ...f, done: !f.done }]]); if (!f.done) toast('خلصت', () => commit([['followups', f]])); },
+  copy: async ({ text }) => { try { await navigator.clipboard.writeText(text); toast('اللينك اتنسخ'); } catch { toast('النسخ مانفعش. افتح اللينك وانسخه من المتصفح.'); } },
+  export: () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(snapshot())], { type: 'application/json' }));
+    a.download = `AM-${dayOf(new Date())}.json`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1e4);
+  },
+  import: () => {
+    const i = document.createElement('input');
+    i.type = 'file'; i.accept = '.json,application/json';
+    i.onchange = async () => {
+      let raw;
+      try { raw = JSON.parse(await i.files[0].text()); importBackup(raw); toast('النسخة رجعت'); }
+      catch { toast('الملف ده مش نسخة احتياطية من التطبيق.'); }
+    };
+    i.click();
+  },
+  install: async () => { ui.install?.prompt(); await ui.install?.userChoice; ui.install = null; draw(); },
+  sync: () => runSync(true),
+  unsync: async () => {
+    if (!await ask('تفصل الجهاز ده؟', 'البيانات هتفضل على الجهاز وفي GitHub، بس التعديلات الجديدة مش هتتزامن.', 'افصل')) return;
+    localStorage.removeItem(CFG); setSync('off');
+  },
+  connect: () => sheet({
+    title: 'تفعيل المزامنة', action: 'وصّل', values: { repo: JSON.parse(localStorage.getItem(CFG + ':repo') || '""') },
+    fields: [{ node: html`<ol style="padding-inline-start:20px;display:grid;gap:8px"><li><a class="btn txt" style="padding:0;min-height:32px" href="https://github.com/new?name=am-data&visibility=private" target="_blank" rel="noopener noreferrer">اعمل مستودع خاص ${icon('open')}</a> ولازم يكون Private.</li>
+      <li><a class="btn txt" style="padding:0;min-height:32px" href="https://github.com/settings/personal-access-tokens/new?name=AM&contents=write" target="_blank" rel="noopener noreferrer">اعمل مفتاح دخول ${icon('open')}</a> واختار المستودع ده بس، وصلاحية Contents: Read and write.</li></ol>` },
+    { k: 'repo', label: 'المستودع', type: 'code', ph: 'username/am-data', req: 'اكتب اسم المستودع' }, { k: 'token', label: 'المفتاح', type: 'secret', req: 'الصق المفتاح', hint: 'بيتحفظ على الجهاز ده بس. كرر الخطوة دي على كل جهاز.' }],
+    async save(v) {
+      const cfg = { repo: v.repo.replace(/^https:\/\/github\.com\//, '').replace(/(\.git)?\/?$/, ''), token: v.token };
+      try { await check(cfg); } catch (e) { return { [['repo', 'public'].includes(e.message) ? 'repo' : 'token']: WHY[e.message] || WHY.server }; }
+      localStorage.setItem(CFG, JSON.stringify(cfg)); localStorage.setItem(CFG + ':repo', JSON.stringify(cfg.repo));
+      runSync(true);
+    },
+  }),
+};
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  const d = b.dataset;
+  try { acts[d.act] ? acts[d.act](d) : forms[d.act](d.id, d.client); }
+  catch (x) { console.error(x); toast('الحفظ مانفعش. نزّل نسخة احتياطية وجرّب تاني.'); }
+});
+document.addEventListener('input', e => { if (e.target.matches('[data-search]')) { ui.q = e.target.value; filter(); } });
+document.addEventListener('change', e => {
+  const k = e.target.dataset.set;
+  if (k === 'cur') commit([['settings', { id: 'main', cur: e.target.value }]]);
+  if (k === 'theme') { localStorage.setItem('am-manager:theme', e.target.value); theme(); }
+});
+
+/* ---------- sync ---------- */
+const CFG = 'am-manager:sync';
+const WHY = {
+  token: 'المفتاح غلط أو انتهى.', forbidden: 'المفتاح مالوش صلاحية Contents على المستودع ده.', repo: 'المستودع مش موجود، أو المفتاح مش شايفه.',
+  public: 'المستودع ده عام وأي حد يقدر يشوفه. خليه Private الأول.', offline: 'مفيش اتصال بالإنترنت.', format: 'الملف اللي في المستودع مش بتاع التطبيق.', server: 'GitHub مردش صح. جرّب كمان شوية.',
+};
+const setSync = (s, msg = '') => { ui.sync = s; ui.syncMsg = msg; if (where()[0] === 'settings') draw(); else put($('#top'), top()); };
+let timer, running = false, again = false;
+const queueSync = () => { if (localStorage.getItem(CFG)) { clearTimeout(timer); timer = setTimeout(runSync, 2000); } };
+async function runSync(loud) {
+  const cfg = JSON.parse(localStorage.getItem(CFG) || 'null');
+  if (!cfg) return;
+  if (running) { again = true; return; }
+  running = true; setSync('busy');
+  try {
+    await check(cfg); // it may have been made public since
+    await syncOnce(cfg, snapshot, absorb);
+    if (localStorage.getItem(CFG)) setSync('ok');
+    if (loud === true) toast('اتزامن');
+  } catch (e) {
+    if (!WHY[e.message]) console.error(e);
+    setSync(e.message === 'offline' ? 'offline' : 'error', WHY[e.message] || WHY.server);
+    if (loud === true) toast(ui.syncMsg);
+  }
+  running = false;
+  if (again) { again = false; queueSync(); }
+}
+addEventListener('online', () => runSync());
+
+/* ---------- start ---------- */
+const dark = matchMedia('(prefers-color-scheme:dark)');
+const theme = () => { const t = localStorage.getItem('am-manager:theme') || 'auto'; document.documentElement.dataset.theme = t === 'auto' ? (dark.matches ? 'dark' : 'light') : t; };
+dark.addEventListener('change', theme);
+let day = dayOf(new Date());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  const d = dayOf(new Date());
+  if (d !== day) { if (ui.month === day.slice(0, 7)) ui.month = d.slice(0, 7); day = d; draw(); } // left open overnight
+  runSync();
+});
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); ui.install = e; if (where()[0] === 'settings') draw(); });
+theme(); draw(); runSync();
+if (loadError) toast('البيانات المحفوظة كان فيها مشكلة. استرجع آخر نسخة احتياطية من الإعدادات.');
+navigator.storage?.persist?.();
+if ('serviceWorker' in navigator && !(location.hostname === 'localhost' && !new URLSearchParams(location.search).has('sw'))) navigator.serviceWorker.register('sw.js');

@@ -1,4 +1,4 @@
-import { emptyData, clean, merge, restore, payId } from './logic.js';
+import { emptyData, clean, merge, restore, align, payId } from './logic.js';
 
 // Keys are prefixed because every site under the same github.io name shares storage.
 const KEY = 'am-manager:data';
@@ -45,4 +45,6 @@ export const setPaid = (rec, m, on, at) => commit([['payments', on
   : { id: payId(rec.id, m), del: true }]]);
 
 export const absorb = remote => { save(merge(data, remote)); emit(false); return data; };
-export const importBackup = raw => { save(restore(data, clean(raw), Date.now())); emit(true); };
+export const importBackup = raw => { save(restore(data, align(clean(raw), data), Date.now())); emit(true); };
+/** First meeting with a sheet: what both already have must not appear twice. */
+export const join = remote => { save(merge(align(data, remote), remote)); emit(false); };

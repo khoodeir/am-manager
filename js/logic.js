@@ -110,6 +110,31 @@ export const merge = (a, b) => {
   return out;
 };
 
+const KEYS = { // in this order: later ones refer to earlier ones
+  accounts: r => [r.name], clients: r => [r.name], subs: r => [r.clientId, r.item], expenses: r => [r.item, r.note, r.start],
+  sites: r => [safeUrl(r.url)], followups: r => [r.text, r.date],
+};
+/** The same thing entered separately in two places has two ids. Gives mine the ids theirs already uses. */
+export const align = (mine, theirs) => {
+  const ids = {}, ref = r => { const o = { ...r }; for (const k of ['clientId', 'accountId']) if (ids[o[k]]) o[k] = ids[o[k]]; return o; };
+  const out = { ...mine }, key = (c, r) => KEYS[c](r).map(v => fold(v).trim()).join('\n');
+  for (const c of Object.keys(KEYS)) {
+    out[c] = {};
+    const free = Object.values(theirs[c]).filter(r => !r.del && !mine[c][r.id]);
+    for (const r of Object.values(mine[c]).map(ref)) {
+      const i = r.del || theirs[c][r.id] ? -1 : free.findIndex(t => key(c, t) === key(c, r));
+      if (i >= 0) { const [t] = free.splice(i, 1); ids[r.id] = t.id; r.id = t.id; }
+      out[c][r.id] = r;
+    }
+  }
+  out.payments = {};
+  for (const p of Object.values(mine.payments)) {
+    const [id, m] = p.id.split(':'), to = payId(ids[id] || id, m);
+    out.payments[to] = { ...p, id: to };
+  }
+  return out;
+};
+
 /** Restoring a backup also brings back records deleted since it was taken. */
 export const restore = (current, backup, now) => {
   const revived = emptyData();

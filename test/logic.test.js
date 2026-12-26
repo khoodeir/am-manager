@@ -75,3 +75,19 @@ test('exchange explains what went wrong', async () => {
   answer('{"ok":false,"error":"busy"}'); await assert.rejects(exchange(URL_, {}), /slow/);
   answer('{"ok":true,"data":{}}'); await assert.rejects(exchange(URL_, {}), /script/);
 });
+
+test('the same data under other ids is recognised, with its links and payments', () => {
+  const make = (p, u) => { const d = L.emptyData(), add = (c, r) => { d[c][r.id] = { u, ...r }; };
+    add('accounts', { id: p + 'a', name: 'x@y.com' }); add('clients', { id: p + 'c', name: 'أحمد' });
+    add('subs', { id: p + 's', clientId: p + 'c', item: 'استضافة', accountId: p + 'a', amount: 5, start: '2026-12' });
+    add('sites', { id: p + 'w', clientId: p + 'c', url: 'https://x.com/' }); add('expenses', { id: p + 'e', item: 'AI', note: '', amount: 1, start: '2026-12' });
+    add('followups', { id: p + 'f', text: 't', date: '2026-12-01', clientId: p + 'c' }); add('payments', { id: p + 'e:2026-12', amount: 1 }); return d; };
+  const mine = make('m', 1), theirs = make('t', 2);
+  mine.payments['ms:2026-12'] = { id: 'ms:2026-12', amount: 5, u: 1 };
+  mine.clients.new = { id: 'new', name: 'سارة', u: 1 }; mine.clients.twin = { id: 'twin', name: 'أحمد', u: 1 };
+  const out = L.merge(L.align(mine, theirs), theirs);
+  assert.deepEqual(Object.keys(out.clients).sort(), ['new', 'tc', 'twin']); // a second person with the same name is kept
+  for (const c of ['accounts', 'subs', 'sites', 'expenses', 'followups']) assert.equal(Object.keys(out[c]).length, 1, c);
+  assert.deepEqual(Object.keys(out.payments).sort(), ['te:2026-12', 'ts:2026-12']);
+  assert.equal(L.stable(L.align(theirs, theirs)), L.stable(theirs));
+});

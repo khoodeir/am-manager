@@ -1,6 +1,6 @@
 import { $, html, put, morph, icon, sheet, openDialog, ask, toast } from './ui.js';
-import { all, get, uid, commit, paid, setPaid, snapshot, absorb, importBackup, onChange, loadError } from './store.js';
-import { monthOf, dayOf, addMonths, parseAmount, safeUrl, fold, payId, merge, stable } from './logic.js';
+import { all, get, uid, commit, paid, setPaid, snapshot, absorb, join, importBackup, onChange, loadError } from './store.js';
+import { monthOf, dayOf, addMonths, parseAmount, safeUrl, fold, payId, merge, stable, emptyData } from './logic.js';
 import { routes, nav, top, ui, CUR, CYCLE, SITE, defCur, monthName, moneyText } from './views.js';
 import { readLink, makeLink, exchange } from './sync.js';
 
@@ -237,8 +237,8 @@ const acts = {
     async save(v) {
       const url = readLink(v.url);
       if (!url) return { url: 'ده مش لينك الربط. لازم يبدأ بـ script.google.com وينتهي بـ exec' };
-      try { absorb(await exchange(url, snapshot())); } catch (e) { return { url: WHY[e.message] || WHY.script }; }
-      localStorage.setItem(CFG, url); setSync('ok'); toast('الشيت اتربط');
+      try { join(await exchange(url, emptyData())); } catch (e) { return { url: WHY[e.message] || WHY.script }; }
+      localStorage.setItem(CFG, url); runSync(true);
     },
   }),
   phone: async () => {
@@ -261,6 +261,8 @@ async function linkDevice() {
   if (!url) return toast('لينك الربط مش مظبوط. اعمل كود جديد من الجهاز الأول.');
   if (localStorage.getItem(CFG) === url) return toast('الجهاز ده مربوط خلاص');
   if (!await ask('تربط الجهاز ده بالشيت؟', 'بيانات الجهاز ده هتتجمع مع اللي في الشيت. وافق بس لو إنت اللي عامل الكود.', 'اربط', true)) return;
+  toast('بيجيب البيانات من الشيت');
+  try { join(await exchange(url, emptyData())); } catch (e) { return toast(`الربط ماتمش. ${WHY[e.message] || WHY.script}`); }
   localStorage.setItem(CFG, url); runSync(true);
 }
 document.addEventListener('click', e => {

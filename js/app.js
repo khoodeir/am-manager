@@ -1,8 +1,8 @@
 import { $, html, put, morph, icon, sheet, openDialog, ask, toast } from './ui.js';
 import { all, get, uid, commit, paid, setPaid, snapshot, absorb, join, importBackup, onChange, loadError } from './store.js';
-import { monthOf, dayOf, addMonths, parseAmount, safeUrl, fold, payId, merge, stable, emptyData } from './logic.js';
+import { monthOf, dayOf, addMonths, parseAmount, safeUrl, fold, payId, merge, stable, emptyData, overLimit, setRate } from './logic.js';
 import { routes, nav, top, ui, CUR, CYCLE, SITE, defCur, monthName, moneyText } from './views.js';
-import { readLink, makeLink, exchange } from './sync.js';
+import { readLink, makeLink, exchange, script } from './sync.js';
 
 /* ---------- screen ---------- */
 const where = () => location.hash.replace(/^#\/?/, '').split('/');
@@ -175,6 +175,32 @@ const forms = {
       remove: a && remover(`حذف ${a.name}؟`, 'المشتركين والمواقع اللي عليه هيفضلوا، بس من غير أكونت.', () => [['accounts', { id, del: true }]]),
     });
   },
+  partner(id) {
+    const p = get('partners', id), now = monthOf(new Date()), from = p && (now < p.start || (p.end && now > p.end)) ? p.start : now;
+    sheet({
+      title: p ? 'تعديل الشريك' : 'شريك جديد', values: p ? { ...p, from } : { start: now },
+      fields: [{ k: 'name', label: 'اسم الشريك', req: 'اكتب اسم الشريك' }, { k: 'pct', label: 'النسبة من الصافي %', type: 'money', req: 'اكتب النسبة', ph: '30', half: true },
+        { k: 'start', label: 'شريك من شهر', type: 'select', options: monthOpts(-36, 12, p?.start), half: true },
+        ...(p ? [{ k: 'from', label: 'لو غيّرت النسبة، تمشي من شهر', type: 'select', options: monthOpts(-36, 12, from), hint: 'الشهور اللي قبله هتفضل محسوبة بالنسبة القديمة.' },
+          { ...endField(p), hint: 'لو الشراكة خلصت، اختار آخر شهر ليه. حساب الشهور القديمة بيفضل محفوظ.' }] : [])],
+      save(v) {
+        const pct = parseAmount(v.pct.replace(/[%٪]/g, '')), end = v.end || '', same = (a, b) => fold(a).trim() === fold(b).trim();
+        if (pct === null || pct < 1 || pct > 100) return { pct: 'اكتب نسبة من 1 لـ 100' };
+        if (end && end < v.start) return { end: BAD.end };
+        if (p && pct !== p.pct && end && v.from > end) return { from: 'الشهر ده بعد آخر شهر للشريك' };
+        const next = { ...p, id: p?.id || uid(), name: v.name, pct, start: v.start, end };
+        const recs = p ? setRate(p, next, v.from, uid()) : [next];
+        // The other periods of the same person follow a new name.
+        const renamed = p && p.name !== v.name ? all('partners').filter(x => x.id !== id && same(x.name, p.name)).map(x => ({ ...x, name: v.name })) : [];
+        const others = all('partners').filter(x => x.id !== id).map(x => renamed.find(r => r.id === x.id) || x);
+        if (others.some(o => same(o.name, v.name) && o.start <= (end || '9999') && v.start <= (o.end || '9999'))) return { name: 'فيه شريك بنفس الاسم في نفس الشهور' };
+        const over = overLimit([...others, ...recs]);
+        if (over) return { pct: `مجموع النسب في ${monthName(over)} هيعدّي 100%` };
+        commit([...renamed, ...recs].map(r => ['partners', r])); toast('اتحفظ');
+      },
+      remove: p && remover(`حذف نسبة ${p.name}؟`, 'نصيبه هيتشال من كل الشهور اللي النسبة دي ماشية عليها. لو الشراكة خلصت، اختار آخر شهر بدل الحذف.', () => [['partners', { id, del: true }]]),
+    });
+  },
 };
 
 /* ---------- actions ---------- */
@@ -188,7 +214,7 @@ const togglePay = ({ c, id, m }) => {
 };
 const acts = {
   pay: togglePay,
-  month: ({ n }) => { ui.month = n === '0' ? monthOf(new Date()) : addMonths(ui.month, +n); draw(); replay($('#view'), 'swap'); },
+  month: ({ n }) => { const was = ui.month; ui.month = n === '0' ? monthOf(new Date()) : addMonths(was, +n); $('#view').style.setProperty('--dir', ui.month < was ? 1 : -1); draw(); replay($('#view'), 'swap'); },
   year: ({ n }) => { ui.year += +n; draw(); },
   filter: ({ k, v }) => { ui[k] = v; draw(); },
   done: ({ id }) => { const f = get('followups', id); commit([['followups', { ...f, done: !f.done }]]); if (!f.done) toast('خلصت', () => commit([['followups', f]])); },
@@ -298,6 +324,7 @@ async function runSync(loud) {
     const data = await exchange(url, snapshot());
     if (localStorage.getItem(CFG) === url) {
       if (stable(merge(snapshot(), data)) !== stable(snapshot())) absorb(data);
+      if (!!ui.oldScript !== script.old) { ui.oldScript = script.old; draw(); }
       setSync('ok'); last = Date.now();
       if (loud === true) toast('كله متزامن');
     }

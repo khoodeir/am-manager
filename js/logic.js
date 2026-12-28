@@ -1,5 +1,5 @@
 // Pure rules: months, dues, money, merging. No DOM, no storage.
-export const COLLECTIONS = ['accounts', 'clients', 'subs', 'sites', 'followups', 'expenses', 'payments', 'settings'];
+export const COLLECTIONS = ['accounts', 'clients', 'subs', 'sites', 'followups', 'expenses', 'payments', 'partners', 'settings'];
 
 const pad = n => String(n).padStart(2, '0');
 export const monthOf = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
@@ -35,6 +35,20 @@ export const sum = rows => {
   return t;
 };
 export const minus = (a, b) => sum([...Object.entries(a), ...Object.entries(b).map(([c, n]) => [c, -n])].map(([c, n]) => [n, c]));
+
+/** A partner's share holds from `start` to `end`; a changed rate is a new record from its own month. */
+export const inTerm = (p, m) => m >= p.start && (!p.end || m <= p.end);
+/** What each partner takes from a month's net, and what stays. A loss is shared too. */
+export const split = (net, partners, m) => {
+  const rows = partners.filter(p => inTerm(p, m)).map(p => ({ p, t: sum(Object.entries(net).map(([c, n]) => [n * p.pct / 100, c])) }));
+  return { rows, rest: rows.reduce((a, r) => minus(a, r.t), net) };
+};
+/** First month where the shares pass 100%, or null. The total only ever rises in a month where someone starts. */
+export const overLimit = partners => partners.map(p => p.start).sort()
+  .find(m => partners.reduce((a, p) => a + (inTerm(p, m) ? p.pct : 0), 0) > 100.001) || null;
+/** Records to save after an edit: a new rate from a later month closes the old one the month before. */
+export const setRate = (old, next, from, id) => old.pct === next.pct || from <= next.start ? [next]
+  : [{ ...next, pct: old.pct, end: addMonths(from, -1) }, { ...next, id, start: from }];
 
 export const toLatin = s => String(s)
   .replace(/[٠-٩]/g, d => d.charCodeAt(0) - 0x660)
@@ -79,6 +93,7 @@ const validRecord = (c, r, id) => {
   if (!isObj(r) || r.id !== id || !Number.isFinite(r.u)) return false;
   if (r.del) return true;
   if (c === 'subs' || c === 'expenses') return MONTH.test(r.start) && (!r.end || MONTH.test(r.end)) && Number.isFinite(r.amount);
+  if (c === 'partners') return typeof r.name === 'string' && MONTH.test(r.start) && (!r.end || MONTH.test(r.end)) && r.pct > 0 && r.pct <= 100;
   if (c === 'payments') return Number.isFinite(r.amount);
   return true;
 };
@@ -112,7 +127,7 @@ export const merge = (a, b) => {
 
 const KEYS = { // in this order: later ones refer to earlier ones
   accounts: r => [r.name], clients: r => [r.name], subs: r => [r.clientId, r.item], expenses: r => [r.item, r.note, r.start],
-  sites: r => [safeUrl(r.url)], followups: r => [r.text, r.date],
+  sites: r => [safeUrl(r.url)], followups: r => [r.text, r.date], partners: r => [r.name, r.start],
 };
 /** The same thing entered separately in two places has two ids. Gives mine the ids theirs already uses. */
 export const align = (mine, theirs) => {

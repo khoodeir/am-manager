@@ -1,6 +1,6 @@
 import { html, icon, mark } from './ui.js';
 import { all, get, paid } from './store.js';
-import { monthOf, dayOf, addMonths, isDue, arrears, sum, minus, waNumber, toLatin, safeUrl, fold } from './logic.js';
+import { monthOf, dayOf, addMonths, isDue, arrears, sum, minus, waNumber, toLatin, safeUrl, fold, inTerm, split, overLimit } from './logic.js';
 
 export const CUR = { EGP: 'ج.م', USD: '$', SAR: 'ر.س', AED: 'د.إ', EUR: '€' };
 export const CYCLE = { monthly: 'كل شهر', yearly: 'كل سنة', once: 'مرة واحدة' };
@@ -32,6 +32,10 @@ const dues = (c, m) => all(c).filter(r => isDue(r, m) || paid(r.id, m)).map(r =>
 const expected = rows => sum(rows.map(({ r, p }) => p ? [p.amount, p.cur] : [r.amount, r.cur]));
 const got = rows => sum(rows.filter(x => x.p).map(({ p }) => [p.amount, p.cur]));
 
+const subDues = m => dues('subs', m).filter(x => get('clients', x.r.clientId));
+const net = m => minus(got(subDues(m)), got(dues('expenses', m)));
+const pct = n => html`<bdi class="num">${nf.format(n)}%</bdi>`;
+
 const payBtn = (c, r, m, what) => {
   const on = !!paid(r.id, m);
   return html`<button class="pay" data-act="pay" data-c="${c}" data-id="${r.id}" data-m="${m}" aria-pressed="${String(on)}" aria-label="${what}: ${on ? 'اتدفع' : 'سجّل الدفع'}">${on ? html`${icon('check')}اتدفع` : 'سجّل الدفع'}</button>`;
@@ -55,7 +59,7 @@ const reminder = (c, rows) => {
 };
 
 const home = () => {
-  const rows = dues('subs', ui.month).filter(x => get('clients', x.r.clientId));
+  const rows = subDues(ui.month), shares = split(net(ui.month), all('partners').sort(byName), ui.month);
   const ex = dues('expenses', ui.month), in_ = got(rows), want = expected(rows), spent = got(ex);
   const nPaid = rows.filter(x => x.p).length;
   const groups = all('clients').sort(byName).map(c => ({ c, rows: rows.filter(x => x.r.clientId === c.id) })).filter(g => g.rows.length);
@@ -65,7 +69,8 @@ const home = () => {
   return html`<div class="hero"><div class="hero-in">${months()}
     <p class="big"><small>اتحصّل من ${total(want)}</small>${total(in_)}</p>
     ${rows.length ? html`<div class="segs" role="img" aria-label="${nPaid} من ${rows.length} اتدفعوا">${rows.map((_, i) => html`<i class="${i < nPaid ? 'on' : ''}"></i>`)}</div>` : html`<br>`}
-    <dl class="stats"><div><dt>لسه</dt><dd>${total(minus(want, in_))}</dd></div><div><dt>المصروفات</dt><dd>${total(spent)}</dd></div><div><dt>الصافي</dt><dd>${total(minus(in_, spent))}</dd></div></dl></div></div>
+    <dl class="stats"><div><dt>لسه</dt><dd>${total(minus(want, in_))}</dd></div><div><dt>المصروفات</dt><dd>${total(spent)}</dd></div><div><dt>الصافي</dt><dd>${total(minus(in_, spent))}</dd></div></dl>
+    ${shares.rows.length > 0 && html`<dl class="split">${shares.rows.map(({ p, t }) => html`<div><dt>${p.name} ${pct(p.pct)}</dt><dd>${total(t)}</dd></div>`)}<div class="rest"><dt>الباقي ليك</dt><dd>${total(shares.rest)}</dd></div></dl>`}</div></div>
   ${due.length > 0 && html`<div class="sh"><h2>متابعات النهارده</h2><a class="btn txt" href="#/followups">الكل</a></div><div class="card list" style="margin-bottom:24px">${due.slice(0, 3).map(follow)}</div>`}
   ${!all('clients').length ? empty('ابدأ بأول مشترك', 'ضيف المشترك وبنوده، وكل شهر هتلاقي اسمه هنا وجنبه زرار الدفع.', 'client', 'إضافة مشترك')
     : !rows.length ? empty('مفيش حاجة مستحقة الشهر ده', 'البنود اللي ليها ميعاد في الشهر ده هتظهر هنا.')
@@ -107,7 +112,7 @@ const sites = () => {
   const ss = all('sites').sort(byName), vis = ss.filter(s => ui.site === 'all' || s.status === ui.site);
   return html`<div class="head"><h1>المواقع</h1><button class="btn pri" data-act="site">${icon('plus')}إضافة موقع</button></div>
   ${!ss.length ? empty('لسه مفيش مواقع', 'ضيف لينك الموقع وصاحبه والأكونت اللي عليه.') : html`${search('دوّر باسم الموقع أو صاحبه أو الأكونت')}
-  ${chips('site', [['all', `الكل ${ss.length}`], ...Object.entries(SITE).map(([k, l]) => [k, `${l} ${ss.filter(s => s.status === k).length}`])])}
+  ${chips('site', [['all', `الكل ${ss.length}`], ...Object.entries(SITE).map(([k, l]) => [k, l, ss.filter(s => s.status === k).length]).filter(([k, , n]) => n || ui.site === k).map(([k, l, n]) => [k, `${l} ${n}`])])}
   ${vis.length ? html`<div class="card list">${vis.map(s => siteRow(s, true))}</div>${none}` : html`<div class="card empty"><p>مفيش مواقع في الحالة دي.</p></div>`}`}`;
 };
 
@@ -178,10 +183,26 @@ const accounts = () => {
   })}</div>`}`;
 };
 
+const partners = () => {
+  const ps = all('partners').sort((a, b) => byName(a, b) || b.start.localeCompare(a.start)), now = monthOf(new Date()), over = overLimit(ps);
+  const people = [...new Set(ps.map(p => fold(p.name)))].map(k => ps.filter(p => fold(p.name) === k)), { rows, rest } = split(net(now), ps, now);
+  return html`<div class="head"><h1>الشركا</h1><button class="btn pri" data-act="partner">${icon('plus')}إضافة شريك</button></div>
+  ${ps.length > 0 && ui.sync !== 'off' && ui.oldScript && html`<div class="note"><p>الشركا محفوظين على الجهاز ده بس. عشان يتزامنوا، حدّث الكود اللي في الشيت مرة واحدة:</p>
+    <ol class="steps"><li><button class="btn" data-act="code">${icon('copy')}<span>انسخ الكود</span></button></li><li>من الشيت افتح Extensions وبعدها Apps Script، والصق الكود مكان القديم، واحفظ.</li>
+    <li>دوس Deploy وبعدها Manage deployments، ومن القلم اختار New version، ودوس Deploy. اللينك هيفضل زي ما هو.</li></ol></div>`}
+  ${over && html`<p class="note bad">مجموع النسب في ${monthName(over)} أكتر من 100%. راجع نسب الشركا.</p>`}
+  ${!ps.length ? empty('لسه مفيش شركا', 'ضيف الشريك ونسبته، ونصيبه من صافي كل شهر هيتحسب لوحده.') : html`<div class="two">${people.map(ts => {
+    const mine = rows.find(x => ts.includes(x.p));
+    return html`<div class="card" data-node="${ts[0].id}"><div class="ch share"><h2 class="grow">${ts[0].name}</h2>${mine ? html`<b>${total(mine.t)}</b>` : html`<span class="t3">مش شريك الشهر ده</span>`}</div>
+      ${ts.map(p => html`<div class="row" data-node="${p.id}"><b class="rate">${pct(p.pct)}</b><p class="grow t3">${p.end === p.start ? `${monthName(p.start)} بس` : `من ${monthName(p.start)}${p.end ? ` لحد ${monthName(p.end)}` : ''}`}${inTerm(p, now) && ' · النسبة الحالية'}</p>
+        <button class="ib" style="margin-inline-end:-12px" data-act="partner" data-id="${p.id}" aria-label="تعديل ${p.name} من ${monthName(p.start)}">${icon('edit')}</button></div>`)}</div>`;
+  })}</div><p class="t2" style="margin-top:16px">الأرقام من صافي ${monthName(now)} لحد دلوقتي. الباقي ليك ${total(rest)}.</p>`}`;
+};
+
 export const SYNC = { off: '', busy: 'بيزامن', ok: 'متزامن', offline: 'من غير نت', error: 'المزامنة واقفة' };
 const link = (href, i, l, s) => html`<a class="row" href="${href}">${icon(i)}<div class="grow"><p>${l}</p><p class="t3">${s}</p></div>${icon('next')}</a>`;
 const more = () => html`<div class="head"><h1>المزيد</h1></div><div class="card">
-  ${link('#/followups', 'bell', 'المتابعة', `${all('followups').filter(f => !f.done).length} مفتوحة`)}${link('#/accounts', 'key', 'الأكونتات', 'مين مشترك في أنهي أكونت')}${link('#/settings', 'gear', 'الإعدادات', 'ربط الشيت والنسخة الاحتياطية والمظهر')}</div>`;
+  ${link('#/followups', 'bell', 'المتابعة', `${all('followups').filter(f => !f.done).length} مفتوحة`)}${link('#/accounts', 'key', 'الأكونتات', 'مين مشترك في أنهي أكونت')}${link('#/partners', 'pie', 'الشركا', 'نصيب كل شريك من الصافي')}${link('#/settings', 'gear', 'الإعدادات', 'ربط الشيت والنسخة الاحتياطية والمظهر')}</div>`;
 
 const settings = () => {
   const theme = localStorage.getItem('am-manager:theme') || 'auto', on = ui.sync !== 'off';
@@ -196,11 +217,12 @@ const settings = () => {
     <p class="t2">أندرويد: افتح قايمة Chrome واختار «تثبيت التطبيق».</p><p class="t2">آيفون: من Safari دوس زرار المشاركة واختار «إضافة إلى الشاشة الرئيسية».</p>`}</div></section>`;
 };
 
-export const routes = { '': home, clients, client, sites, expenses, followups, accounts, more, settings };
+export const routes = { '': home, clients, client, sites, expenses, followups, accounts, partners, more, settings };
 const NAV = [['', 'month', 'الشهر'], ['clients', 'users', 'المشتركين'], ['sites', 'globe', 'المواقع'], ['expenses', 'wallet', 'المصروفات'],
-  ['followups', 'bell', 'المتابعة', 'wide'], ['accounts', 'key', 'الأكونتات', 'wide'], ['settings', 'gear', 'الإعدادات', 'wide'], ['more', 'more', 'المزيد', 'narrow']];
+  ['followups', 'bell', 'المتابعة', 'wide'], ['accounts', 'key', 'الأكونتات', 'wide'], ['partners', 'pie', 'الشركا', 'wide'], ['settings', 'gear', 'الإعدادات', 'wide'], ['more', 'more', 'المزيد', 'narrow']];
 export const nav = at => html`<div class="brand">${mark}</div>${NAV.map(([r, i, l, k]) => {
-  const on = r === at || (r === 'clients' && at === 'client') || (r === 'more' && ['followups', 'accounts', 'settings'].includes(at));
+  const on = r === at || (r === 'clients' && at === 'client') || (r === 'more' && ['followups', 'accounts', 'partners', 'settings'].includes(at));
   return html`<a href="#/${r}" class="${k}" ${on ? html`aria-current="page"` : ''}>${icon(i)}${l}</a>`;
 })}`;
-export const top = () => html`<div class="bar"><a href="#/" aria-label="الصفحة الأولى">${mark}</a>${ui.sync !== 'off' && html`<button class="sync ${ui.sync}" data-act="sync" aria-label="${SYNC[ui.sync]}، زامن دلوقتي">${icon('cloud')}${SYNC[ui.sync]}</button>`}</div>`;
+// Syncing shows here only when it needs attention; its normal state is in the settings.
+export const top = () => html`<div class="bar"><a href="#/" aria-label="الصفحة الأولى">${mark}</a>${['error', 'offline'].includes(ui.sync) && html`<button class="sync ${ui.sync}" data-act="sync" aria-label="${SYNC[ui.sync]}، زامن دلوقتي">${icon('cloud')}${SYNC[ui.sync]}</button>`}</div>`;

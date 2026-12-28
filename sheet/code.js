@@ -8,7 +8,7 @@ const CYCLE = { monthly: 'كل شهر', yearly: 'كل سنة', once: 'مرة و�
 const STATUS = { live: 'شغال', build: 'تحت التنفيذ', watch: 'محتاج متابعة', down: 'واقف' };
 const DONE = { true: 'أيوه', false: 'لأ' };
 const CURS = ['EGP', 'USD', 'SAR', 'AED', 'EUR'];
-const COLLECTIONS = ['accounts', 'clients', 'subs', 'sites', 'followups', 'expenses', 'payments', 'settings'];
+const COLLECTIONS = ['accounts', 'clients', 'subs', 'sites', 'followups', 'expenses', 'payments', 'partners', 'settings'];
 
 // [field, header, type]. Columns are found by header, so they can be moved and extra ones added.
 const MONEY = [['amount', 'المبلغ', 'money'], ['cur', 'العملة', 'cur']];
@@ -21,9 +21,10 @@ const TABS = [
   { c: 'expenses', name: 'المصروفات', need: ['item', 'amount'], key: ['item', 'note', 'start'], cols: [['item', 'البند', 'text'], ['note', 'التفاصيل', 'text'], ...MONEY, ...TERM, ACCOUNT, CLIENT] },
   { c: 'sites', name: 'المواقع', need: ['name', 'url'], key: ['url'], cols: [['name', 'الموقع', 'text'], ['url', 'اللينك', 'url'], CLIENT, ACCOUNT, ['status', 'الحالة', 'status'], ['renew', 'ميعاد التجديد', 'date?']] },
   { c: 'followups', name: 'المتابعة', need: ['text'], key: ['text', 'date'], cols: [['text', 'المطلوب', 'text'], ['date', 'الميعاد', 'date'], CLIENT, ['done', 'خلصت؟', 'done']] },
+  { c: 'partners', name: 'الشركا', need: ['name', 'pct'], key: ['name', 'start'], cols: [['name', 'الشريك', 'text'], ['pct', 'النسبة %', 'pct'], ['start', 'من شهر', 'month'], ['end', 'آخر شهر', 'month?']] },
   { c: 'payments', name: 'الدفعات', fixed: ['kind', 'clientId', 'item', 'month'], cols: [['kind', 'النوع', 'text'], CLIENT, ['item', 'البند', 'text'], ['month', 'عن شهر', 'month'], ...MONEY, ['at', 'تاريخ الدفع', 'date?']] },
 ];
-const FORMAT = { money: '#,##0.##', month: 'yyyy-mm', date: 'yyyy-mm-dd' };
+const FORMAT = { money: '#,##0.##', pct: 'General', month: 'yyyy-mm', date: 'yyyy-mm-dd' };
 
 function doGet() { return reply({ ok: true, app: 'AM' }); }
 function doPost(e) {
@@ -98,6 +99,7 @@ function adopt(t, row, taken, x) {
   if (twin) return twin;
   for (const k of t.need) if (!s[k]) return null;
   if (t.need.includes('amount') && parse(s.amount, 'money', x) === undefined) return null;
+  if (t.need.includes('pct') && parse(s.pct, 'pct', x) === undefined) return null;
   if (t.need.includes('url') && !parse(s.url, 'url', x)) return null;
   for (const [k, , ty] of t.cols) v[k] = s[k] === '' ? undefined : parse(s[k], ty, x);
   const day = dateText(new Date(x.now), 'yyyy-MM-dd', x.tz);
@@ -147,6 +149,10 @@ function seen(cell, type, tz) {
   if (typeof cell === 'boolean') return DONE[cell];
   const s = String(cell).trim();
   if (b === 'money') { const n = latin(s).replace(/[,٬،\s]/g, '').replace('٫', '.'); return n !== '' && !isNaN(n) ? String(Number(n)) : s; }
+  if (b === 'pct') { // a cell typed as 30% holds 0.3
+    const n = Number(latin(s).replace(/[%٪\s]/g, '').replace('٫', '.'));
+    return isNaN(n) ? s : String(Math.round((n > 0 && n < 1 ? n * 100 : n) * 100) / 100);
+  }
   if (b === 'month' || b === 'date') { const m = /^(\d{4})[-/](\d{1,2})(?:[-/](\d{1,2}))?$/.exec(latin(s)); if (m) return m[1] + '-' + m[2].padStart(2, '0') + (b === 'date' ? '-' + (m[3] || '1').padStart(2, '0') : ''); }
   return s;
 }
@@ -155,6 +161,7 @@ function parse(s, type, x) {
   const pick = map => Object.keys(map).find(k => fold(map[k]) === fold(s));
   switch (type) {
     case 'money': { const n = Number(s); return s !== '' && n >= 0 && n < 1e9 ? Math.round(n * 100) / 100 : undefined; }
+    case 'pct': { const n = Number(s); return n >= 1 && n <= 100 ? n : undefined; }
     case 'cur': return CURS.includes(s.toUpperCase()) ? s.toUpperCase() : undefined;
     case 'cycle': return pick(CYCLE);
     case 'status': return pick(STATUS);
@@ -178,7 +185,7 @@ function parse(s, type, x) {
 function put(s, type, tz) {
   const b = base(type);
   if (s === '') return '';
-  if (b === 'money') return Number(s);
+  if (b === 'money' || b === 'pct') return Number(s);
   if (b === 'month') return Utilities.parseDate(s + '-01', tz, 'yyyy-MM-dd');
   if (b === 'date') return Utilities.parseDate(s, tz, 'yyyy-MM-dd');
   return s[0] === '=' ? "'" + s : s; // never let a typed name turn into a formula
@@ -229,7 +236,11 @@ function writeTab({ t, sh, at, heads, rows }, x) {
     placed.add(id);
     for (const [k, , type] of t.cols) {
       const want = shown(v[k], type, x.db);
-      if (want !== seen(row.cells[k], type, x.tz)) sh.getRange(row.n, at[k] + 1).setValue(put(want, type, x.tz));
+      if (want !== seen(row.cells[k], type, x.tz)) {
+        const cell = sh.getRange(row.n, at[k] + 1);
+        if (type === 'pct') cell.setNumberFormat(FORMAT.pct); // or 35 shows as 3500% where 30% was typed
+        cell.setValue(put(want, type, x.tz));
+      }
     }
     if (row.had !== id) sh.getRange(row.n, at[ID] + 1).setValue(id);
   }

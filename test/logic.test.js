@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as L from '../js/logic.js';
-import { readLink, makeLink, exchange } from '../js/sync.js';
+import { readLink, makeLink, exchange, script } from '../js/sync.js';
 
 const sub = { id: 's', start: '2026-10', cycle: 'monthly', amount: 500, cur: 'EGP' };
 
@@ -90,4 +90,40 @@ test('the same data under other ids is recognised, with its links and payments',
   for (const c of ['accounts', 'subs', 'sites', 'expenses', 'followups']) assert.equal(Object.keys(out[c]).length, 1, c);
   assert.deepEqual(Object.keys(out.payments).sort(), ['te:2026-12', 'ts:2026-12']);
   assert.equal(L.stable(L.align(theirs, theirs)), L.stable(theirs));
+});
+
+const mo = { id: 'p', name: 'محمد', pct: 30, start: '2026-10', end: '', u: 1 };
+test('partners share the net, per currency, losses included', () => {
+  const r = L.split({ EGP: 6000, USD: -10 }, [mo, { ...mo, id: 'q', pct: 12.5 }], '2026-10');
+  assert.deepEqual(r.rows.map(x => x.t), [{ EGP: 1800, USD: -3 }, { EGP: 750, USD: -1.25 }]);
+  assert.deepEqual(r.rest, { EGP: 3450, USD: -5.75 });
+  assert.deepEqual(L.split({ EGP: 0.05 }, [{ ...mo, pct: 33.33 }], '2026-10').rest, { EGP: 0.03 });
+});
+test('a partner counts only between the first and last month', () => {
+  const n = (p, m) => L.split({ EGP: 100 }, [p], m).rows.length;
+  assert.equal(n(mo, '2026-09'), 0); assert.equal(n(mo, '2027-05'), 1);
+  assert.equal(n({ ...mo, end: '2026-11' }, '2026-11'), 1); assert.equal(n({ ...mo, end: '2026-11' }, '2026-12'), 0);
+});
+test('shares never pass 100% in any month', () => {
+  assert.equal(L.overLimit([mo, { ...mo, id: 'q', pct: 70 }]), null);
+  assert.equal(L.overLimit([mo, { ...mo, id: 'q', pct: 71, start: '2027-02' }]), '2027-02');
+  assert.equal(L.overLimit([{ ...mo, end: '2027-01' }, { ...mo, id: 'q', pct: 90, start: '2027-02' }]), null);
+});
+test('a new rate leaves earlier months at the old one', () => {
+  const out = L.setRate(mo, { ...mo, pct: 40 }, '2027-01', 'n');
+  assert.deepEqual(out.map(r => [r.id, r.pct, r.start, r.end]), [['p', 30, '2026-10', '2026-12'], ['n', 40, '2027-01', '']]);
+  assert.deepEqual(L.setRate(mo, { ...mo, pct: 40 }, '2026-10', 'n').map(r => [r.id, r.pct]), [['p', 40]]);
+  assert.equal(L.setRate(mo, { ...mo, name: 'x' }, '2027-01', 'n').length, 1);
+});
+test('partners in files: old backups load, broken records are dropped, twins match', () => {
+  const old = L.emptyData(); delete old.partners;
+  assert.deepEqual(L.clean(old).partners, {});
+  const d = L.emptyData(); d.partners = { p: mo, x: { ...mo, id: 'x', pct: 130 }, y: { ...mo, id: 'y', start: '' } };
+  assert.deepEqual(Object.keys(L.clean(d).partners), ['p']);
+  assert.deepEqual(Object.keys(L.align(mk('partners', { ...mo, id: 'm' }), mk('partners', mo)).partners), ['p']);
+});
+test('a sheet still on the old script is noticed', async () => {
+  const data = L.emptyData(), answer = d => { globalThis.fetch = async () => ({ text: async () => JSON.stringify({ ok: true, data: d }) }); };
+  answer(data); await exchange(URL_, {}); assert.equal(script.old, false);
+  const { partners, ...rest } = data; answer(rest); await exchange(URL_, {}); assert.equal(script.old, true);
 });

@@ -1,5 +1,5 @@
 // Bump VERSION on every release: it is what makes installed phones pick up new files.
-const VERSION = '4';
+const VERSION = '5';
 const PREFIX = 'am-manager-', CACHE = PREFIX + VERSION;
 const FILES = ['./', 'manifest.webmanifest', 'css/app.css', 'sheet/code.js',
   ...['app', 'views', 'ui', 'store', 'sync', 'logic', 'qrcode'].map(f => `js/${f}.js`),

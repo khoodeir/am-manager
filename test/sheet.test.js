@@ -64,6 +64,7 @@ const seed = () => {
   add('sites', { id: 'w', clientId: 'c', name: 'site', url: 'https://x.com/', accountId: '', status: 'live', renew: '2027-01-05' });
   add('expenses', { id: 'e', item: 'AI', note: 'اشتراك', amount: 615.5, cur: 'EGP', cycle: 'once', start: '2026-12', end: '', clientId: '', accountId: 'a' });
   add('followups', { id: 'f', text: 'اتصل', date: '2026-12-30', clientId: 'c', done: false });
+  add('partners', { id: 'p', name: 'محمد', pct: 30, start: '2026-11', end: '' });
   add('payments', { id: 's:2026-12', amount: 1500, cur: 'EGP', at: '2026-12-26' });
   add('payments', { id: 'e:2026-12', amount: 615.5, cur: 'EGP', at: '2026-12-26' });
   return d;
@@ -132,13 +133,13 @@ test('deleting in the app removes the row; a user\'s extra column stays with its
 });
 test('the rows already in the sheet are matched, not duplicated', () => {
   const b = book(), first = book(); first.post(seed());
-  for (const n of ['المشتركين', 'البنود', 'المواقع', 'المصروفات', 'الأكونتات', 'الدفعات', 'المتابعة']) {
+  for (const n of ['المشتركين', 'البنود', 'المواقع', 'المصروفات', 'الأكونتات', 'الدفعات', 'المتابعة', 'الشركا']) {
     const s = b.ss.insertSheet(n), src = first.tab(n), id = src.g[1].indexOf('_id');
     src.g.forEach((r, i) => r?.forEach((v, c) => { if (c && c !== id && v !== '') (s.g[i] ??= [])[c] = v; }));
   }
   const d = seed(), out = b.post(d);
   assert.equal(stable(merge(d, out)), stable(d));
-  for (const c of ['clients', 'subs', 'sites', 'expenses', 'accounts', 'payments', 'followups']) assert.equal(live(out, c).length, live(d, c).length, c);
+  for (const c of ['clients', 'subs', 'sites', 'expenses', 'accounts', 'payments', 'followups', 'partners']) assert.equal(live(out, c).length, live(d, c).length, c);
 });
 test('a failure half way does not turn app edits into sheet edits', () => {
   const b = book(), d = seed(); b.post(d);
@@ -155,4 +156,18 @@ test('two devices agree through the sheet', () => {
   q.clients.z = { id: 'z', name: 'جديد', phone: '', note: '', u: 3 };
   p = merge(p, b.post(p)); q = merge(q, b.post(q)); p = merge(p, b.post(p));
   assert.equal(stable(p), stable(q));
+});
+test('partners: typed, edited and written with % or without', () => {
+  const b = book(); b.post(seed());
+  assert.equal(b.get('الشركا', 2, 'النسبة %'), 30);
+  b.type('الشركا', 2, { 'النسبة %': 0.35 }); // what Sheets stores for 35%
+  b.type('الشركا', 3, { 'الشريك': 'سارة', 'النسبة %': '20%', 'من شهر': new Date('2026-12-01') });
+  b.type('الشركا', 4, { 'الشريك': 'غلط', 'النسبة %': 150 });
+  const d = b.post(seed());
+  assert.equal(d.partners.p.pct, 35);
+  assert.deepEqual(live(d, 'partners').map(p => [p.name, p.pct, p.start]), [['محمد', 35, '2026-11'], ['سارة', 20, '2026-12']]);
+  assert.equal(b.get('الشركا', 4, 'الشريك'), 'غلط');
+  assert.equal(stable(b.post(d)), stable(d));
+  b.type('الشركا', 2, { 'النسبة %': 0 });
+  assert.equal(b.post(d).partners.p.pct, 35);
 });

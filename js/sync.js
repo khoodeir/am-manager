@@ -13,6 +13,9 @@ export const readLink = s => {
 };
 export const makeLink = (url, base) => `${base.split('#')[0].split('?')[0]}#/link/${enc(url)}`;
 
+/** old: the sheet still runs a script from before partners, which leaves them out. */
+export const script = { old: false };
+
 /** Sends everything, gets everything back merged. The sheet's script does the joining. */
 export const exchange = async (url, data) => {
   let r, j;
@@ -24,5 +27,6 @@ export const exchange = async (url, data) => {
   }
   try { j = JSON.parse(await r.text()); } catch { throw new Error('access'); }
   if (!j.ok) throw new Error(j.error === 'busy' ? 'slow' : 'script');
+  script.old = !j.data?.partners;
   try { return clean(j.data); } catch { throw new Error('script'); }
 };

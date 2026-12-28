@@ -186,12 +186,12 @@ const accounts = () => {
 const partners = () => {
   const ps = all('partners').sort((a, b) => byName(a, b) || b.start.localeCompare(a.start)), now = monthOf(new Date()), over = overLimit(ps);
   const people = [...new Set(ps.map(p => fold(p.name)))].map(k => ps.filter(p => fold(p.name) === k)), { rows, rest } = split(net(now), ps, now);
-  return html`<div class="head"><h1>الشركا</h1><button class="btn pri" data-act="partner">${icon('plus')}إضافة شريك</button></div>
-  ${ps.length > 0 && ui.sync !== 'off' && ui.oldScript && html`<div class="note"><p>الشركا محفوظين على الجهاز ده بس. عشان يتزامنوا، حدّث الكود اللي في الشيت مرة واحدة:</p>
+  return html`<div class="head"><h1>الشركاء</h1><button class="btn pri" data-act="partner">${icon('plus')}إضافة شريك</button></div>
+  ${ps.length > 0 && ui.sync !== 'off' && ui.oldScript && html`<div class="note"><p>الشركاء محفوظين على الجهاز ده بس. عشان يتزامنوا، حدّث الكود اللي في الشيت مرة واحدة:</p>
     <ol class="steps"><li><button class="btn" data-act="code">${icon('copy')}<span>انسخ الكود</span></button></li><li>من الشيت افتح Extensions وبعدها Apps Script، والصق الكود مكان القديم، واحفظ.</li>
     <li>دوس Deploy وبعدها Manage deployments، ومن القلم اختار New version، ودوس Deploy. اللينك هيفضل زي ما هو.</li></ol></div>`}
-  ${over && html`<p class="note bad">مجموع النسب في ${monthName(over)} أكتر من 100%. راجع نسب الشركا.</p>`}
-  ${!ps.length ? empty('لسه مفيش شركا', 'ضيف الشريك ونسبته، ونصيبه من صافي كل شهر هيتحسب لوحده.') : html`<div class="two">${people.map(ts => {
+  ${over && html`<p class="note bad">مجموع النسب في ${monthName(over)} أكتر من 100%. راجع نسب الشركاء.</p>`}
+  ${!ps.length ? empty('لسه مفيش شركاء', 'ضيف الشريك ونسبته، ونصيبه من صافي كل شهر هيتحسب لوحده.') : html`<div class="two">${people.map(ts => {
     const mine = rows.find(x => ts.includes(x.p));
     return html`<div class="card" data-node="${ts[0].id}"><div class="ch share"><h2 class="grow">${ts[0].name}</h2>${mine ? html`<b>${total(mine.t)}</b>` : html`<span class="t3">مش شريك الشهر ده</span>`}</div>
       ${ts.map(p => html`<div class="row" data-node="${p.id}"><b class="rate">${pct(p.pct)}</b><p class="grow t3">${p.end === p.start ? `${monthName(p.start)} بس` : `من ${monthName(p.start)}${p.end ? ` لحد ${monthName(p.end)}` : ''}`}${inTerm(p, now) && ' · النسبة الحالية'}</p>
@@ -202,7 +202,7 @@ const partners = () => {
 export const SYNC = { off: '', busy: 'بيزامن', ok: 'متزامن', offline: 'من غير نت', error: 'المزامنة واقفة' };
 const link = (href, i, l, s) => html`<a class="row" href="${href}">${icon(i)}<div class="grow"><p>${l}</p><p class="t3">${s}</p></div>${icon('next')}</a>`;
 const more = () => html`<div class="head"><h1>المزيد</h1></div><div class="card">
-  ${link('#/followups', 'bell', 'المتابعة', `${all('followups').filter(f => !f.done).length} مفتوحة`)}${link('#/accounts', 'key', 'الأكونتات', 'مين مشترك في أنهي أكونت')}${link('#/partners', 'pie', 'الشركا', 'نصيب كل شريك من الصافي')}${link('#/settings', 'gear', 'الإعدادات', 'ربط الشيت والنسخة الاحتياطية والمظهر')}</div>`;
+  ${link('#/followups', 'bell', 'المتابعة', `${all('followups').filter(f => !f.done).length} مفتوحة`)}${link('#/accounts', 'key', 'الأكونتات', 'مين مشترك في أنهي أكونت')}${link('#/partners', 'pie', 'الشركاء', 'نصيب كل شريك من الصافي')}${link('#/settings', 'gear', 'الإعدادات', 'ربط الشيت والنسخة الاحتياطية والمظهر')}</div>`;
 
 const settings = () => {
   const theme = localStorage.getItem('am-manager:theme') || 'auto', on = ui.sync !== 'off';
@@ -219,7 +219,7 @@ const settings = () => {
 
 export const routes = { '': home, clients, client, sites, expenses, followups, accounts, partners, more, settings };
 const NAV = [['', 'month', 'الشهر'], ['clients', 'users', 'المشتركين'], ['sites', 'globe', 'المواقع'], ['expenses', 'wallet', 'المصروفات'],
-  ['followups', 'bell', 'المتابعة', 'wide'], ['accounts', 'key', 'الأكونتات', 'wide'], ['partners', 'pie', 'الشركا', 'wide'], ['settings', 'gear', 'الإعدادات', 'wide'], ['more', 'more', 'المزيد', 'narrow']];
+  ['followups', 'bell', 'المتابعة', 'wide'], ['accounts', 'key', 'الأكونتات', 'wide'], ['partners', 'pie', 'الشركاء', 'wide'], ['settings', 'gear', 'الإعدادات', 'wide'], ['more', 'more', 'المزيد', 'narrow']];
 export const nav = at => html`<div class="brand">${mark}</div>${NAV.map(([r, i, l, k]) => {
   const on = r === at || (r === 'clients' && at === 'client') || (r === 'more' && ['followups', 'accounts', 'partners', 'settings'].includes(at));
   return html`<a href="#/${r}" class="${k}" ${on ? html`aria-current="page"` : ''}>${icon(i)}${l}</a>`;

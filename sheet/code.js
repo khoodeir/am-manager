@@ -21,7 +21,7 @@ const TABS = [
   { c: 'expenses', name: 'المصروفات', need: ['item', 'amount'], key: ['item', 'note', 'start'], cols: [['item', 'البند', 'text'], ['note', 'التفاصيل', 'text'], ...MONEY, ...TERM, ACCOUNT, CLIENT] },
   { c: 'sites', name: 'المواقع', need: ['name', 'url'], key: ['url'], cols: [['name', 'الموقع', 'text'], ['url', 'اللينك', 'url'], CLIENT, ACCOUNT, ['status', 'الحالة', 'status'], ['renew', 'ميعاد التجديد', 'date?']] },
   { c: 'followups', name: 'المتابعة', need: ['text'], key: ['text', 'date'], cols: [['text', 'المطلوب', 'text'], ['date', 'الميعاد', 'date'], CLIENT, ['done', 'خلصت؟', 'done']] },
-  { c: 'partners', name: 'الشركا', need: ['name', 'pct'], key: ['name', 'start'], cols: [['name', 'الشريك', 'text'], ['pct', 'النسبة %', 'pct'], ['start', 'من شهر', 'month'], ['end', 'آخر شهر', 'month?']] },
+  { c: 'partners', name: 'الشركاء', need: ['name', 'pct'], key: ['name', 'start'], cols: [['name', 'الشريك', 'text'], ['pct', 'النسبة %', 'pct'], ['start', 'من شهر', 'month'], ['end', 'آخر شهر', 'month?']] },
   { c: 'payments', name: 'الدفعات', fixed: ['kind', 'clientId', 'item', 'month'], cols: [['kind', 'النوع', 'text'], CLIENT, ['item', 'البند', 'text'], ['month', 'عن شهر', 'month'], ...MONEY, ['at', 'تاريخ الدفع', 'date?']] },
 ];
 const FORMAT = { money: '#,##0.##', pct: 'General', month: 'yyyy-mm', date: 'yyyy-mm-dd' };

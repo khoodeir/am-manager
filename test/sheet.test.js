@@ -133,7 +133,7 @@ test('deleting in the app removes the row; a user\'s extra column stays with its
 });
 test('the rows already in the sheet are matched, not duplicated', () => {
   const b = book(), first = book(); first.post(seed());
-  for (const n of ['المشتركين', 'البنود', 'المواقع', 'المصروفات', 'الأكونتات', 'الدفعات', 'المتابعة', 'الشركا']) {
+  for (const n of ['المشتركين', 'البنود', 'المواقع', 'المصروفات', 'الأكونتات', 'الدفعات', 'المتابعة', 'الشركاء']) {
     const s = b.ss.insertSheet(n), src = first.tab(n), id = src.g[1].indexOf('_id');
     src.g.forEach((r, i) => r?.forEach((v, c) => { if (c && c !== id && v !== '') (s.g[i] ??= [])[c] = v; }));
   }
@@ -159,15 +159,15 @@ test('two devices agree through the sheet', () => {
 });
 test('partners: typed, edited and written with % or without', () => {
   const b = book(); b.post(seed());
-  assert.equal(b.get('الشركا', 2, 'النسبة %'), 30);
-  b.type('الشركا', 2, { 'النسبة %': 0.35 }); // what Sheets stores for 35%
-  b.type('الشركا', 3, { 'الشريك': 'سارة', 'النسبة %': '20%', 'من شهر': new Date('2026-12-01') });
-  b.type('الشركا', 4, { 'الشريك': 'غلط', 'النسبة %': 150 });
+  assert.equal(b.get('الشركاء', 2, 'النسبة %'), 30);
+  b.type('الشركاء', 2, { 'النسبة %': 0.35 }); // what Sheets stores for 35%
+  b.type('الشركاء', 3, { 'الشريك': 'سارة', 'النسبة %': '20%', 'من شهر': new Date('2026-12-01') });
+  b.type('الشركاء', 4, { 'الشريك': 'غلط', 'النسبة %': 150 });
   const d = b.post(seed());
   assert.equal(d.partners.p.pct, 35);
   assert.deepEqual(live(d, 'partners').map(p => [p.name, p.pct, p.start]), [['محمد', 35, '2026-11'], ['سارة', 20, '2026-12']]);
-  assert.equal(b.get('الشركا', 4, 'الشريك'), 'غلط');
+  assert.equal(b.get('الشركاء', 4, 'الشريك'), 'غلط');
   assert.equal(stable(b.post(d)), stable(d));
-  b.type('الشركا', 2, { 'النسبة %': 0 });
+  b.type('الشركاء', 2, { 'النسبة %': 0 });
   assert.equal(b.post(d).partners.p.pct, 35);
 });
